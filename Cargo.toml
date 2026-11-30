@@ -6,7 +6,7 @@ members = ["contracts/*"]
 license = "Apache-2.0"
 
 [workspace.dependencies]
-soroban-sdk = "=29.0.1"
+soroban-sdk = "=30.0.0"
 
 # Stricter lints for code that moves money. CI runs clippy with -D warnings, so every hit fails the build.
 # Each `allow` in the source must say why (allow_attributes_without_reason).
