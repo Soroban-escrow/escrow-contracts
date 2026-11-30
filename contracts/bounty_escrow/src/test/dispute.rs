@@ -370,3 +370,20 @@ fn dispute_opened_after_refund_window_blocks_refund_and_resolves() {
     assert_eq!(c.client.active_bounty(&REPO, &1), None);
     c.assert_invariant(&c.token);
 }
+#[test]
+fn arbiter_rotation_mid_dispute() {
+    let c = Ctx::new();
+    let id = c.fund(1);
+    c.client.open_dispute(&c.maintainer, &id);
+    
+    let new_arbiter = soroban_sdk::Address::generate(&c.env);
+    c.client.set_arbiter(&c.admin, &new_arbiter);
+    
+    c.env.set_auths(&[]);
+    assert_eq!(c.client.try_resolve(&c.arbiter, &id, &Some(c.winner.clone()), &5000).unwrap_err().unwrap(), Error::Unauthorized);
+    
+    c.env.mock_all_auths();
+    c.client.resolve(&new_arbiter, &id, &Some(c.winner.clone()), &5000);
+    assert_eq!(c.client.get_bounty(&id).status, Status::Resolved);
+    c.assert_invariant(&c.token);
+}
