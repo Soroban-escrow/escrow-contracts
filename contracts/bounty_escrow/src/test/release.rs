@@ -391,3 +391,10 @@ fn deferred_claim_succeeds_once_and_rejects_second_claim() {
     let r = c.client.try_claim(&c.winner, &id);
     assert_eq!(r.unwrap_err().unwrap(), Error::AlreadyClaimed);
 }
+#[test]
+fn arbiter_cannot_release() {
+    let c = Ctx::new();
+    let id = c.fund(1);
+    c.env.set_auths(&[]);
+    assert_eq!(c.client.try_release(&c.arbiter, &id, &c.winner).unwrap_err().unwrap(), Error::Unauthorized);
+}

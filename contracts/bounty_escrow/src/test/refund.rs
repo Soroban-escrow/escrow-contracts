@@ -174,3 +174,11 @@ fn refund_returns_overflow_when_deadline_plus_grace_overflows() {
     assert_eq!(c.client.active_bounty(&REPO, &1), Some(id));
     c.assert_invariant(&c.token);
 }
+#[test]
+fn arbiter_cannot_refund() {
+    let c = Ctx::new();
+    let id = c.fund(1);
+    c.set_time(c.now() + 7 * DAY + GRACE);
+    c.env.set_auths(&[]);
+    assert_eq!(c.client.try_refund(&c.arbiter, &id).unwrap_err().unwrap(), Error::Unauthorized);
+}
