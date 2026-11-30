@@ -118,15 +118,15 @@ fn release_keeps_working_while_paused() {
     c.client.pause(&c.admin);
     c.client.release(&c.maintainer, &id, &c.winner);
     assert_eq!(c.client.get_bounty(&id).status, Status::Released);
-    let blocked = c.client.try_fund_bounty(
-        &c.maintainer,
-        &REPO,
-        &2,
-        &c.token,
-        &UNIT,
-        &(c.now() + 7 * DAY),
-        &true,
-    );
+    let blocked = c.client.try_fund_bounty(&crate::FundBountyParams {
+        maintainer: c.maintainer.clone(),
+        repo_id: REPO,
+        issue: 2,
+        token: c.token.clone(),
+        amount: UNIT,
+        deadline: c.now() + 7 * DAY,
+        relayer_allowed: true,
+    });
     assert_eq!(blocked.unwrap_err().unwrap(), Error::Paused);
 }
 
@@ -390,4 +390,26 @@ fn deferred_claim_succeeds_once_and_rejects_second_claim() {
 
     let r = c.client.try_claim(&c.winner, &id);
     assert_eq!(r.unwrap_err().unwrap(), Error::AlreadyClaimed);
+}
+
+#[test]
+fn treasury_rotation_applies_to_existing_bounties() {
+    let c = Ctx::new();
+    let id = c.fund(1);
+    
+    // Generate a new treasury address
+    let new_treasury = soroban_sdk::Address::generate(&c.env);
+    
+    // Rotate treasury
+    c.client.set_treasury(&c.admin, &new_treasury);
+    
+    // Release the bounty
+    let settlement = c.client.release(&c.maintainer, &id, &c.winner);
+    
+    // Withdraw fees to the new treasury
+    c.client.withdraw_fees(&new_treasury, &c.token);
+    
+    // Assert the fee arrived at the new treasury, and old treasury got nothing
+    assert_eq!(c.bal(&c.token, &new_treasury), settlement.fee);
+    assert_eq!(c.bal(&c.token, &c.treasury), 0);
 }
