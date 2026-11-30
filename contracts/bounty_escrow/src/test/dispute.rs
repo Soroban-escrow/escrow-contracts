@@ -370,3 +370,16 @@ fn dispute_opened_after_refund_window_blocks_refund_and_resolves() {
     assert_eq!(c.client.active_bounty(&REPO, &1), None);
     c.assert_invariant(&c.token);
 }
+#[test]
+fn fee_change_does_not_affect_existing_bounties_in_resolve() {
+    let c = Ctx::new();
+    let id = c.fund(1);
+    
+    c.client.set_fee(&c.admin, &500);
+    c.client.open_dispute(&c.maintainer, &id);
+    
+    let settlement = c.client.resolve(&c.arbiter, &id, &Some(c.winner.clone()), &10000);
+    
+    assert_eq!(settlement.fee, 3 * UNIT);
+    c.assert_invariant(&c.token);
+}
