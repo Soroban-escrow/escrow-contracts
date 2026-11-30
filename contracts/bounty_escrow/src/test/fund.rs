@@ -373,3 +373,41 @@ mod deadline_window {
         assert_eq!(got.unwrap_err().unwrap(), Error::Overflow);
     }
 }
+#[test]
+fn stores_bounty_fields() {
+    let c = Ctx::new();
+    let deadline = c.now() + 7 * DAY;
+    let id1 = c.client.fund_bounty(&crate::FundBountyParams {
+        maintainer: c.maintainer.clone(),
+        repo_id: 42,
+        issue: 1,
+        token: c.token.clone(),
+        amount: 100 * UNIT,
+        deadline,
+        relayer_allowed: false,
+    });
+    let b = c.client.get_bounty(&id1);
+    assert_eq!(b.maintainer, c.maintainer);
+    assert_eq!(b.repo_id, 42);
+    assert_eq!(b.issue, 1);
+    assert_eq!(b.token, c.token);
+    assert_eq!(b.amount, 100 * UNIT);
+    assert_eq!(b.deadline, deadline);
+    assert_eq!(b.relayer_allowed, false);
+    assert_eq!(b.created_at, c.now());
+    assert_eq!(b.fee_bps, FEE_BPS);
+    assert_eq!(b.grace_secs, GRACE);
+    assert_eq!(b.winner, None);
+    assert_eq!(b.status, Status::Open);
+
+    let id2 = c.client.fund_bounty(&crate::FundBountyParams {
+        maintainer: c.maintainer.clone(),
+        repo_id: 42,
+        issue: 2,
+        token: c.token2.clone(),
+        amount: 100 * UNIT,
+        deadline,
+        relayer_allowed: true,
+    });
+    assert_eq!(id2, id1 + 1);
+}
