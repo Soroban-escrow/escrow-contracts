@@ -370,3 +370,23 @@ fn dispute_opened_after_refund_window_blocks_refund_and_resolves() {
     assert_eq!(c.client.active_bounty(&REPO, &1), None);
     c.assert_invariant(&c.token);
 }
+use proptest::prelude::*;
+
+proptest! {
+    #[test]
+    fn proptest_resolve_conservation(
+        amount in 1i128..=1_000_000_000_000_000_000i128,
+        winner_bps in 0u32..=10_000u32,
+        fee_bps in 0u32..=1_000u32
+    ) {
+        let portion = crate::fees::portion(amount, winner_bps).unwrap();
+        let fee = crate::fees::fee(portion, fee_bps).unwrap();
+        let winner_net = portion - fee;
+        let maintainer_amount = amount - portion;
+        
+        assert!(winner_net >= 0);
+        assert!(fee >= 0);
+        assert!(maintainer_amount >= 0);
+        assert_eq!(winner_net + fee + maintainer_amount, amount);
+    }
+}
