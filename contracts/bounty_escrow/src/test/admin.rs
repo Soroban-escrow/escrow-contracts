@@ -941,3 +941,16 @@ fn views_before_init_return_documented_errors_or_defaults() {
     assert_eq!(cl.bounty_count(), 0);
     assert!(cl.get_bounties(&1, &10).is_empty());
 }
+
+#[test]
+fn admin_cannot_move_bounty_funds_directly() {
+    let c = Ctx::new();
+    let id = c.fund(1);
+    
+    c.env.set_auths(&[]);
+
+    assert!(c.client.try_release(&c.admin, &id, &c.winner).is_err());
+    assert!(c.client.try_refund(&c.admin, &id).is_err());
+    assert!(c.client.try_resolve(&c.admin, &id, &Some(c.winner.clone()), &5000).is_err());
+    assert!(c.client.try_open_dispute(&c.admin, &id).is_err());
+}
