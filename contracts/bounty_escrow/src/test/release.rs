@@ -391,3 +391,17 @@ fn deferred_claim_succeeds_once_and_rejects_second_claim() {
     let r = c.client.try_claim(&c.winner, &id);
     assert_eq!(r.unwrap_err().unwrap(), Error::AlreadyClaimed);
 }
+#[test]
+fn relayer_rotation_applies_to_existing_bounties() {
+    let c = Ctx::new();
+    let id = c.fund(1);
+    let new_relayer = soroban_sdk::Address::generate(&c.env);
+    c.client.set_relayer(&c.admin, &new_relayer);
+    
+    c.env.set_auths(&[]);
+    assert_eq!(c.client.try_release(&c.relayer, &id, &c.winner).unwrap_err().unwrap(), Error::Unauthorized);
+    
+    c.env.mock_all_auths();
+    c.client.release(&new_relayer, &id, &c.winner);
+    assert_eq!(c.client.get_bounty(&id).status, Status::Released);
+}
