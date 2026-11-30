@@ -370,3 +370,18 @@ fn dispute_opened_after_refund_window_blocks_refund_and_resolves() {
     assert_eq!(c.client.active_bounty(&REPO, &1), None);
     c.assert_invariant(&c.token);
 }
+#[test]
+fn resolve_with_winner_and_zero_bps() {
+    let c = Ctx::new();
+    let id = c.fund(1);
+    c.client.open_dispute(&c.maintainer, &id);
+    
+    let settlement = c.client.resolve(&c.arbiter, &id, &Some(c.winner.clone()), &0);
+    assert_eq!(settlement.winner_net, 0);
+    assert_eq!(settlement.fee, 0);
+    assert_eq!(settlement.maintainer_amount, 100 * UNIT);
+    
+    let b = c.client.get_bounty(&id);
+    assert_eq!(b.winner, None);
+    assert_eq!(c.bal(&c.token, &c.winner), 0);
+}
