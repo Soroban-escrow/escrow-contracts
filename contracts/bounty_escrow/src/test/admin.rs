@@ -363,12 +363,80 @@ fn remove_relayer_limit_clears_limit_and_rejects_missing() {
     c.client.remove_relayer_limit(&c.admin, &c.token);
     let changed_event = crate::events::ConfigChanged {
         field: soroban_sdk::symbol_short!("rlimit"),
+        old_value: None,
+        new_value: None,
     }
     .to_xdr(&c.env, &c.client.address);
     assert!(c.env.events().all().events().contains(&changed_event));
 
     let r = c.client.try_remove_relayer_limit(&c.admin, &c.token);
     assert_eq!(r.unwrap_err().unwrap(), Error::RelayerLimitNotSet);
+}
+
+#[test]
+fn config_changed_events_include_typed_old_and_new_values() {
+    let c = Ctx::new();
+    let new_relayer = Address::generate(&c.env);
+    let new_arbiter = Address::generate(&c.env);
+    let new_treasury = Address::generate(&c.env);
+    let new_admin = Address::generate(&c.env);
+    let expected_events = [
+        crate::events::ConfigChanged {
+            field: soroban_sdk::symbol_short!("fee"),
+            old_value: Some(crate::events::ConfigValue::FeeBps(FEE_BPS)),
+            new_value: Some(crate::events::ConfigValue::FeeBps(250)),
+        }
+        .to_xdr(&c.env, &c.client.address),
+        crate::events::ConfigChanged {
+            field: soroban_sdk::symbol_short!("grace"),
+            old_value: Some(crate::events::ConfigValue::GraceSecs(GRACE)),
+            new_value: Some(crate::events::ConfigValue::GraceSecs(5)),
+        }
+        .to_xdr(&c.env, &c.client.address),
+        crate::events::ConfigChanged {
+            field: soroban_sdk::symbol_short!("duration"),
+            old_value: Some(crate::events::ConfigValue::Durations(DAY, 90 * DAY)),
+            new_value: Some(crate::events::ConfigValue::Durations(2, 3)),
+        }
+        .to_xdr(&c.env, &c.client.address),
+        crate::events::ConfigChanged {
+            field: soroban_sdk::symbol_short!("relayer"),
+            old_value: Some(crate::events::ConfigValue::Role(c.relayer.clone())),
+            new_value: Some(crate::events::ConfigValue::Role(new_relayer.clone())),
+        }
+        .to_xdr(&c.env, &c.client.address),
+        crate::events::ConfigChanged {
+            field: soroban_sdk::symbol_short!("arbiter"),
+            old_value: Some(crate::events::ConfigValue::Role(c.arbiter.clone())),
+            new_value: Some(crate::events::ConfigValue::Role(new_arbiter.clone())),
+        }
+        .to_xdr(&c.env, &c.client.address),
+        crate::events::ConfigChanged {
+            field: soroban_sdk::symbol_short!("treasury"),
+            old_value: Some(crate::events::ConfigValue::Role(c.treasury.clone())),
+            new_value: Some(crate::events::ConfigValue::Role(new_treasury.clone())),
+        }
+        .to_xdr(&c.env, &c.client.address),
+        crate::events::ConfigChanged {
+            field: soroban_sdk::symbol_short!("admin"),
+            old_value: Some(crate::events::ConfigValue::Role(c.admin.clone())),
+            new_value: Some(crate::events::ConfigValue::Role(new_admin.clone())),
+        }
+        .to_xdr(&c.env, &c.client.address),
+    ];
+
+    c.client.set_fee(&c.admin, &250);
+    c.client.set_grace(&c.admin, &5);
+    c.client.set_durations(&c.admin, &2, &3);
+    c.client.set_relayer(&c.admin, &new_relayer);
+    c.client.set_arbiter(&c.admin, &new_arbiter);
+    c.client.set_treasury(&c.admin, &new_treasury);
+    c.client.set_admin(&c.admin, &new_admin);
+
+    let events = c.env.events().all();
+    for expected in expected_events {
+        assert!(events.events().contains(&expected));
+    }
 }
 
 #[test]

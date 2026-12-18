@@ -109,9 +109,15 @@ pub(crate) fn set_fee(env: Env, admin: Address, fee_bps: u32) -> Result<(), Erro
     if fee_bps > fees::MAX_FEE_BPS {
         return Err(Error::InvalidFee);
     }
+    let old_fee_bps = c.fee_bps;
     c.fee_bps = fee_bps;
     storage::set_config(&env, &c);
-    changed(&env, symbol_short!("fee"));
+    config_changed(
+        &env,
+        symbol_short!("fee"),
+        events::ConfigValue::FeeBps(old_fee_bps),
+        events::ConfigValue::FeeBps(fee_bps),
+    );
     Ok(())
 }
 
@@ -125,22 +131,30 @@ enum Role {
 /// Single authorization, storage write and event path for role changes.
 fn set_role(env: Env, admin: Address, next: Address, role: Role) -> Result<(), Error> {
     let mut config = require_admin(&env, &admin)?;
-    let field = match role {
+    let (field, old_role) = match role {
         Role::Relayer => {
-            config.relayer = next;
-            symbol_short!("relayer")
+            let old = config.relayer.clone();
+            config.relayer = next.clone();
+            (symbol_short!("relayer"), old)
         }
         Role::Arbiter => {
-            config.arbiter = next;
-            symbol_short!("arbiter")
+            let old = config.arbiter.clone();
+            config.arbiter = next.clone();
+            (symbol_short!("arbiter"), old)
         }
         Role::Treasury => {
-            config.treasury = next;
-            symbol_short!("treasury")
+            let old = config.treasury.clone();
+            config.treasury = next.clone();
+            (symbol_short!("treasury"), old)
         }
     };
     storage::set_config(&env, &config);
-    changed(&env, field);
+    config_changed(
+        &env,
+        field,
+        events::ConfigValue::Role(old_role),
+        events::ConfigValue::Role(next),
+    );
     Ok(())
 }
 
@@ -158,9 +172,15 @@ pub(crate) fn set_treasury(env: Env, admin: Address, treasury: Address) -> Resul
 
 pub(crate) fn set_grace(env: Env, admin: Address, grace_secs: u64) -> Result<(), Error> {
     let mut c = require_admin(&env, &admin)?;
+    let old_grace_secs = c.grace_secs;
     c.grace_secs = grace_secs;
     storage::set_config(&env, &c);
-    changed(&env, symbol_short!("grace"));
+    config_changed(
+        &env,
+        symbol_short!("grace"),
+        events::ConfigValue::GraceSecs(old_grace_secs),
+        events::ConfigValue::GraceSecs(grace_secs),
+    );
     Ok(())
 }
 
@@ -169,19 +189,32 @@ pub(crate) fn set_durations(env: Env, admin: Address, min: u64, max: u64) -> Res
     if min > max {
         return Err(Error::InvalidDeadline);
     }
+    let old_min = c.min_duration_secs;
+    let old_max = c.max_duration_secs;
     c.min_duration_secs = min;
     c.max_duration_secs = max;
     storage::set_config(&env, &c);
-    changed(&env, symbol_short!("duration"));
+    config_changed(
+        &env,
+        symbol_short!("duration"),
+        events::ConfigValue::Durations(old_min, old_max),
+        events::ConfigValue::Durations(min, max),
+    );
     Ok(())
 }
 
 pub(crate) fn set_admin(env: Env, admin: Address, new_admin: Address) -> Result<(), Error> {
     let mut c = require_admin(&env, &admin)?;
     new_admin.require_auth();
+    let old_admin = c.admin.clone();
     c.admin = new_admin;
     storage::set_config(&env, &c);
-    changed(&env, symbol_short!("admin"));
+    config_changed(
+        &env,
+        symbol_short!("admin"),
+        events::ConfigValue::Role(old_admin),
+        events::ConfigValue::Role(c.admin),
+    );
     Ok(())
 }
 
