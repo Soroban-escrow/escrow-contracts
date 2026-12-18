@@ -194,6 +194,23 @@ mod tests {
         }
 
         #[test]
+        fn resolve_parts_conserve_amount(
+            amount in 0i128..=(i128::MAX / BPS_DENOMINATOR),
+            winner_bps in 0u32..=10_000,
+            fee_bps in 0u32..=MAX_FEE_BPS,
+        ) {
+            let winner_portion = portion(amount, winner_bps).unwrap();
+            let fee_amount = fee(winner_portion, fee_bps).unwrap();
+            let winner_net = net(winner_portion, fee_bps).unwrap();
+            let maintainer_amount = amount - winner_portion;
+
+            prop_assert!(winner_net >= 0);
+            prop_assert!(fee_amount >= 0);
+            prop_assert!(maintainer_amount >= 0);
+            prop_assert_eq!(winner_net + fee_amount + maintainer_amount, amount);
+        }
+
+        #[test]
         fn fee_is_monotonic_in_amount(
             a1 in 0i128..=(i128::MAX / BPS_DENOMINATOR),
             a2 in 0i128..=(i128::MAX / BPS_DENOMINATOR),

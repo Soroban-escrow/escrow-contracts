@@ -1,12 +1,12 @@
+use proptest::prelude::*;
 use soroban_sdk::{
     testutils::{Address as _, Events as _},
     token::StellarAssetClient,
     Address, BytesN, Event,
-    testutils::{Address as _, Events as _},
 };
 
 use super::setup::*;
-use crate::{Error, Status, events::EvidenceRecorded};
+use crate::{events::EvidenceRecorded, Error, Status};
 
 #[test]
 fn maintainer_and_arbiter_can_open() {
@@ -377,6 +377,47 @@ fn resolve_at_max_fee_with_even_split_is_exact() {
     );
     assert_eq!(c.client.get_totals(&c.token).accrued_fees, 5 * UNIT);
     c.assert_invariant(&c.token);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 32,
+        ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn resolve_conserves_bounty_amount(
+        amount in 1i128..=(500 * UNIT),
+        winner_bps in 0u32..=10_000,
+        fee_bps in 0u32..=crate::fees::MAX_FEE_BPS,
+    ) {
+        let c = CtxBuilder::new()
+            .fee_bps(fee_bps)
+            .limits(1, 500 * UNIT)
+            .build();
+        let bounty_id = c.fund_with(1, amount, true);
+        c.client.open_dispute(&c.arbiter, &bounty_id);
+
+        let settlement = c.client.resolve(
+            &c.arbiter,
+            &bounty_id,
+            &Some(c.winner.clone()),
+            &winner_bps,
+        );
+
+        let winner_portion = crate::fees::portion(amount, winner_bps).unwrap();
+        let expected_fee = crate::fees::fee(winner_portion, fee_bps).unwrap();
+        prop_assert!(settlement.winner_net >= 0);
+        prop_assert!(settlement.fee >= 0);
+        prop_assert!(settlement.maintainer_amount >= 0);
+        prop_assert_eq!(settlement.winner_net, winner_portion - expected_fee);
+        prop_assert_eq!(settlement.fee, expected_fee);
+        prop_assert_eq!(settlement.maintainer_amount, amount - winner_portion);
+        prop_assert_eq!(
+            settlement.winner_net + settlement.fee + settlement.maintainer_amount,
+            amount,
+        );
+    }
 }
 
 // ── remove_token during a dispute (#108) ─────────────────────────────────────
