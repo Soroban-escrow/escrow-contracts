@@ -96,6 +96,18 @@ pub struct Initialized {
 pub struct ConfigChanged {
     #[topic]
     pub field: Symbol,
+    pub old_value: Option<ConfigValue>,
+    pub new_value: Option<ConfigValue>,
+}
+
+/// Typed configuration values carried by `ConfigChanged` events.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ConfigValue {
+    FeeBps(u32),
+    GraceSecs(u64),
+    Durations(u64, u64),
+    Role(Address),
 }
 
 /// #266: emitted by `set_guardian`. `guardian` is `None` when the guardian is cleared.

@@ -46,7 +46,26 @@ fn require_admin(env: &Env, admin: &Address) -> Result<Config, Error> {
 }
 
 fn changed(env: &Env, field: Symbol) {
-    events::ConfigChanged { field }.publish(env);
+    events::ConfigChanged {
+        field,
+        old_value: None,
+        new_value: None,
+    }
+    .publish(env);
+}
+
+fn config_changed(
+    env: &Env,
+    field: Symbol,
+    old_value: events::ConfigValue,
+    new_value: events::ConfigValue,
+) {
+    events::ConfigChanged {
+        field,
+        old_value: Some(old_value),
+        new_value: Some(new_value),
+    }
+    .publish(env);
 }
 
 /// Records a winner credit that could not be paid now. The contract keeps the funds until `claim`.
