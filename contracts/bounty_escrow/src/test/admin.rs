@@ -99,6 +99,22 @@ fn init_validates() {
         .unwrap(),
         Error::InvalidDeadline
     );
+    // Zero minimum duration is rejected (#75).
+    assert_eq!(
+        cl.try_init(&crate::InitParams {
+            admin: a.clone(),
+            relayer: a.clone(),
+            arbiter: a.clone(),
+            treasury: a.clone(),
+            fee_bps: 300,
+            grace_secs: 0,
+            min_duration_secs: 0,
+            max_duration_secs: 2,
+        })
+        .unwrap_err()
+        .unwrap(),
+        Error::InvalidDeadline
+    );
     assert_eq!(
         cl.try_get_config().unwrap_err().unwrap(),
         Error::NotInitialized
@@ -108,9 +124,37 @@ fn init_validates() {
 #[test]
 fn fee_cap() {
     let c = Ctx::new();
-    c.client.set_fee(&c.admin, &1_000);
+    c.raise_fee(1_000);
+    assert_eq!(c.client.get_config().fee_bps, 1_000);
     assert_eq!(
         c.client.try_set_fee(&c.admin, &1_001).unwrap_err().unwrap(),
+        Error::InvalidFee
+    );
+}
+
+#[test]
+fn set_fee_is_bounded_per_call() {
+    let c = Ctx::new();
+    let step = crate::fees::MAX_FEE_STEP_BPS;
+    // At the step is accepted, both up and down.
+    c.client.set_fee(&c.admin, &(FEE_BPS + step));
+    assert_eq!(c.client.get_config().fee_bps, FEE_BPS + step);
+    // Over the step is rejected and leaves the fee unchanged.
+    assert_eq!(
+        c.client
+            .try_set_fee(&c.admin, &(FEE_BPS + 2 * step + 1))
+            .unwrap_err()
+            .unwrap(),
+        Error::InvalidFee
+    );
+    assert_eq!(c.client.get_config().fee_bps, FEE_BPS + step);
+    c.client.set_fee(&c.admin, &FEE_BPS);
+    c.client.set_fee(&c.admin, &(FEE_BPS - step));
+    c.client.set_fee(&c.admin, &(FEE_BPS - 2 * step));
+    c.client.set_fee(&c.admin, &0);
+    assert_eq!(c.client.get_config().fee_bps, 0);
+    assert_eq!(
+        c.client.try_set_fee(&c.admin, &(step + 1)).unwrap_err().unwrap(),
         Error::InvalidFee
     );
 }
@@ -119,7 +163,7 @@ fn fee_cap() {
 fn fee_change_does_not_affect_existing_bounties() {
     let c = Ctx::new();
     let id = c.fund(1);
-    c.client.set_fee(&c.admin, &1_000);
+    c.raise_fee(1_000);
     assert_eq!(c.client.get_bounty(&id).fee_bps, FEE_BPS);
     let id2 = c.fund(2);
     assert_eq!(c.client.get_bounty(&id2).fee_bps, 1_000);
@@ -245,7 +289,7 @@ fn old_admin_loses_every_admin_entry_point_after_handover() {
     );
 
     // The new admin is accepted by every admin family, including upgrade.
-    c.client.set_fee(&new_admin, &1);
+    c.client.set_fee(&new_admin, &200);
     c.client.set_relayer(&new_admin, &old_admin);
     c.client.set_arbiter(&new_admin, &old_admin);
     c.client.set_treasury(&new_admin, &old_admin);
@@ -426,17 +470,19 @@ fn config_changed_events_include_typed_old_and_new_values() {
     ];
 
     c.client.set_fee(&c.admin, &250);
+    assert!(c.env.events().all().events().contains(&expected_events[0]));
     c.client.set_grace(&c.admin, &5);
+    assert!(c.env.events().all().events().contains(&expected_events[1]));
     c.client.set_durations(&c.admin, &2, &3);
+    assert!(c.env.events().all().events().contains(&expected_events[2]));
     c.client.set_relayer(&c.admin, &new_relayer);
+    assert!(c.env.events().all().events().contains(&expected_events[3]));
     c.client.set_arbiter(&c.admin, &new_arbiter);
+    assert!(c.env.events().all().events().contains(&expected_events[4]));
     c.client.set_treasury(&c.admin, &new_treasury);
+    assert!(c.env.events().all().events().contains(&expected_events[5]));
     c.client.set_admin(&c.admin, &new_admin);
-
-    let events = c.env.events().all();
-    for expected in expected_events {
-        assert!(events.events().contains(&expected));
-    }
+    assert!(c.env.events().all().events().contains(&expected_events[6]));
 }
 
 #[test]
@@ -481,33 +527,33 @@ fn set_durations_boundaries_and_existing_bounty_isolation() {
         Error::InvalidDeadline
     );
 
-    // min == 0, max == 0 is accepted and requires deadline == now.
-    c.client.set_durations(&c.admin, &0, &0);
+    // min == 0 is rejected at both ends of the boundary (#75).
     assert_eq!(
         c.client
-            .try_fund_bounty(&crate::FundBountyParams {
-                maintainer: c.maintainer.clone(),
-                repo_id: REPO,
-                issue: 2,
-                token: c.token.clone(),
-                amount: UNIT,
-                deadline: c.now() + 1,
-                relayer_allowed: true,
-            })
+            .try_set_durations(&c.admin, &0, &0)
             .unwrap_err()
             .unwrap(),
         Error::InvalidDeadline
     );
-    let zero_id = c.client.fund_bounty(&crate::FundBountyParams {
+    assert_eq!(
+        c.client
+            .try_set_durations(&c.admin, &0, &(5 * DAY))
+            .unwrap_err()
+            .unwrap(),
+        Error::InvalidDeadline
+    );
+    // The boundary minimum of 1 second is accepted.
+    c.client.set_durations(&c.admin, &1, &(5 * DAY));
+    let min_id = c.client.fund_bounty(&crate::FundBountyParams {
         maintainer: c.maintainer.clone(),
         repo_id: REPO,
         issue: 2,
         token: c.token.clone(),
         amount: UNIT,
-        deadline: c.now(),
+        deadline: c.now() + 1,
         relayer_allowed: true,
     });
-    assert_eq!(c.client.get_bounty(&zero_id).deadline, c.now());
+    assert_eq!(c.client.get_bounty(&min_id).deadline, c.now() + 1);
 
     // min == max (non-zero) is accepted and requires that exact deadline.
     let exact = 5 * DAY;
@@ -605,7 +651,7 @@ fn setters_require_admin_signature() {
 #[test]
 fn setters_emit_events() {
     let c = Ctx::new();
-    c.client.set_fee(&c.admin, &100);
+    c.client.set_fee(&c.admin, &200);
     assert!(!c.env.events().all().events().is_empty());
     c.client.pause(&c.admin);
     c.client.unpause(&c.admin);
@@ -910,6 +956,14 @@ fn all_state_changing_entry_points_before_init_return_not_initialized() {
         }
     ];
     let bump_ids = soroban_sdk::vec![&env, 1u64];
+    let release_batch = soroban_sdk::vec![
+        &env,
+        crate::ReleaseBatchItem {
+            bounty_id: 1,
+            winner: b.clone(),
+            pr_number: 1,
+        }
+    ];
 
     #[allow(
         unused_mut,
@@ -1004,6 +1058,10 @@ fn all_state_changing_entry_points_before_init_return_not_initialized() {
         (
             "release_split",
             cl.try_release_split(&a, &1, &winners).unwrap_err().unwrap(),
+        ),
+        (
+            "release_many",
+            cl.try_release_many(&a, &release_batch).unwrap_err().unwrap(),
         ),
         ("refund", cl.try_refund(&a, &1).unwrap_err().unwrap()),
         (

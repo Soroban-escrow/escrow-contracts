@@ -314,6 +314,15 @@ pub struct ReleaseSettlement {
     pub deferred: bool,
 }
 
+/// One leg of a batched relayer payout accepted by `release_many` (#74).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReleaseBatchItem {
+    pub bounty_id: u64,
+    pub winner: Address,
+    pub pr_number: u64,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RefundSettlement {

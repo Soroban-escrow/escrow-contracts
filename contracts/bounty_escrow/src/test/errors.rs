@@ -47,6 +47,7 @@ fn error_codes_are_pinned() {
     assert_eq!(Error::BatchTooLarge as u32, 38);
     assert_eq!(Error::CancelWindowClosed as u32, 39);
     assert_eq!(Error::RelayerAlreadyDisabled as u32, 40);
+    assert_eq!(Error::InvalidBatch as u32, 41);
 }
 
 enum ErrorReachability {
@@ -263,6 +264,11 @@ const fn reachability(err: Error) -> ErrorReachability {
             file: "release.rs",
             test_fn: "disable_relayer_is_one_way_and_blocks_future_relayer_release",
             variant: "RelayerAlreadyDisabled",
+        },
+        Error::InvalidBatch => ErrorReachability::Tested {
+            file: "release.rs",
+            test_fn: "release_many_rejects_empty_batch",
+            variant: "InvalidBatch",
         },
     }
 }

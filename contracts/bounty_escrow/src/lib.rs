@@ -23,7 +23,8 @@ pub use errors::Error;
 use math::{add, sub};
 pub use types::{
     Bounty, ClaimRecord, Config, DataKey, DisputeRecord, FundBountyParams, InitParams,
-    RelayerLimit, RelayerQuota, SplitPayout, Status, TokenLimits, Totals, WinnerShare,
+    ReleaseBatchItem, RelayerLimit, RelayerQuota, SplitPayout, Status, TokenLimits, Totals,
+    WinnerShare,
 };
 use types::{PendingUpgrade, RefundSettlement, ReleaseSettlement, ResolveSettlement};
 
@@ -32,6 +33,8 @@ const MAX_TOP_UPS: u32 = 10;
 const MAX_WINNERS: u32 = 5;
 /// Largest id batch accepted by the permissionless `bump` keeper call.
 pub const MAX_BUMP_LIMIT: u32 = 50;
+/// Largest number of releases accepted by one `release_many` call (#74).
+pub const MAX_RELEASE_BATCH: u32 = 20;
 
 #[contract]
 pub struct BountyEscrow;
@@ -199,12 +202,12 @@ impl BountyEscrow {
     /// # Checks
     /// - Contract must not already be initialized.
     /// - `fee_bps` must not exceed `MAX_FEE_BPS` (1,000 bps = 10%).
-    /// - `min_duration_secs` must not exceed `max_duration_secs`.
+    /// - `min_duration_secs` must be non-zero and must not exceed `max_duration_secs`.
     ///
     /// # Errors
     /// - `Error::AlreadyInitialized`: Contract was already initialized.
     /// - `Error::InvalidFee`: `fee_bps` exceeds maximum permitted ceiling (1,000 bps).
-    /// - `Error::InvalidDeadline`: `min_duration_secs` is greater than `max_duration_secs`.
+    /// - `Error::InvalidDeadline`: `min_duration_secs` is zero or is greater than `max_duration_secs`.
     pub fn init(env: Env, params: InitParams) -> Result<(), Error> {
         admin::init(env, params)
     }
@@ -266,6 +269,54 @@ impl BountyEscrow {
         pr_number: u64,
     ) -> Result<ReleaseSettlement, Error> {
         bounty::release(env, caller, bounty_id, winner, pr_number)
+    }
+
+    /// Releases several open bounties in one transaction for batched relayer payouts (#74).
+    ///
+    /// Each `releases` entry names a `bounty_id`, `winner`, and `pr_number` and follows the
+    /// same rules as `release`. The call is atomic: if any leg fails, every earlier payout,
+    /// status change, and fee accrual in the batch is reverted with the transaction.
+    ///
+    /// # Caller
+    /// Requires authorization from `caller`. For each bounty the caller must be its `maintainer`,
+    /// or the configured `relayer` when `relayer_allowed` was enabled at funding.
+    ///
+    /// # Checks
+    /// - `releases` must hold between 1 and `MAX_RELEASE_BATCH` entries.
+    /// - Every bounty must be `Status::Open` and its winner must pass the `release` winner rules.
+    /// - `releases` must not repeat a bounty id.
+    ///
+    /// # Errors
+    /// - `Error::InvalidBatch`: `releases` is empty or exceeds `MAX_RELEASE_BATCH`.
+    /// - `Error::NotInitialized`: Contract has not been initialized.
+    /// - `Error::BountyNotFound`: A bounty id in the batch does not exist.
+    /// - `Error::InvalidStatus`: A bounty in the batch is not `Status::Open`.
+    /// - `Error::Unauthorized`: Caller is not the maintainer or authorized relayer for a bounty.
+    /// - `Error::RelayerNotAllowed`: Called by relayer on a bounty without relayer permission.
+    /// - `Error::RelayerLimitExceeded`: Relayer volume exceeds the fixed-window per-token quota.
+    /// - `Error::SelfPayout`: A winner is the bounty maintainer or the contract address.
+    /// - `Error::ConflictOfInterest`: A winner is the arbiter or the treasury.
+    /// - `Error::Overflow`: Arithmetic overflow calculating fee, net, or balance totals.
+    pub fn release_many(
+        env: Env,
+        caller: Address,
+        releases: Vec<ReleaseBatchItem>,
+    ) -> Result<Vec<ReleaseSettlement>, Error> {
+        if releases.is_empty() || releases.len() > MAX_RELEASE_BATCH {
+            return Err(Error::InvalidBatch);
+        }
+        caller.require_auth();
+        let mut settlements = Vec::new(&env);
+        for item in releases.iter() {
+            settlements.push_back(bounty::release_authorized(
+                env.clone(),
+                caller.clone(),
+                item.bounty_id,
+                item.winner,
+                item.pr_number,
+            )?);
+        }
+        Ok(settlements)
     }
 
     /// Releases an open bounty divided among multiple winners according to basis-point shares.
@@ -774,11 +825,12 @@ impl BountyEscrow {
     /// # Checks
     /// - Caller must be the configured contract admin.
     /// - `fee_bps` must not exceed `MAX_FEE_BPS` (1,000 bps = 10%).
+    /// - `fee_bps` may move at most `MAX_FEE_STEP_BPS` (100 bps) from the current fee (#76).
     ///
     /// # Errors
     /// - `Error::NotInitialized`: Contract has not been initialized.
     /// - `Error::Unauthorized`: Caller is not the admin.
-    /// - `Error::InvalidFee`: `fee_bps > 1000`.
+    /// - `Error::InvalidFee`: `fee_bps > 1000` or the change from the current fee exceeds `MAX_FEE_STEP_BPS`.
     pub fn set_fee(env: Env, admin: Address, fee_bps: u32) -> Result<(), Error> {
         admin::set_fee(env, admin, fee_bps)
     }
@@ -850,12 +902,12 @@ impl BountyEscrow {
     ///
     /// # Checks
     /// - Caller must be the configured contract admin.
-    /// - `min` must be less than or equal to `max`.
+    /// - `min` must be non-zero and less than or equal to `max` (#75).
     ///
     /// # Errors
     /// - `Error::NotInitialized`: Contract has not been initialized.
     /// - `Error::Unauthorized`: Caller is not the admin.
-    /// - `Error::InvalidDeadline`: `min > max`.
+    /// - `Error::InvalidDeadline`: `min == 0` or `min > max`.
     pub fn set_durations(env: Env, admin: Address, min: u64, max: u64) -> Result<(), Error> {
         admin::set_durations(env, admin, min, max)
     }
@@ -1129,6 +1181,7 @@ impl BountyEscrow {
     /// - `Error::NotInitialized`: Contract has not been initialized.
     /// - `Error::Unauthorized`: `caller` is neither the admin nor the treasury.
     /// - `Error::AmountTooSmall`: No fees have accrued for `token`.
+    /// - `Error::NoFeesToWithdraw`: No fees have accrued for `token`.
     pub fn withdraw_fees(env: Env, caller: Address, token: Address) -> Result<i128, Error> {
         admin::withdraw_fees(env, caller, token)
     }
@@ -1187,6 +1240,7 @@ impl BountyEscrow {
     ///
     /// # Errors
     /// - `Error::NotInitialized`: Contract has not been initialized.
+    /// - `Error::AmountTooLarge`: A bounty in the batch would exceed the token's configured maximum.
     /// - `Error::BatchTooLarge`: `bounty_ids` holds more than `MAX_BUMP_LIMIT` entries.
     pub fn bump(env: Env, bounty_ids: Vec<u64>) -> Result<(), Error> {
         bounty::bump(env, bounty_ids)

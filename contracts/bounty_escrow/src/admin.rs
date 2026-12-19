@@ -22,7 +22,7 @@ pub(crate) fn init(env: Env, params: InitParams) -> Result<(), Error> {
     if fee_bps > fees::MAX_FEE_BPS {
         return Err(Error::InvalidFee);
     }
-    if min_duration_secs > max_duration_secs {
+    if min_duration_secs == 0 || min_duration_secs > max_duration_secs {
         return Err(Error::InvalidDeadline);
     }
     let event = events::Initialized {
@@ -110,6 +110,9 @@ pub(crate) fn set_fee(env: Env, admin: Address, fee_bps: u32) -> Result<(), Erro
         return Err(Error::InvalidFee);
     }
     let old_fee_bps = c.fee_bps;
+    if fee_bps.abs_diff(old_fee_bps) > fees::MAX_FEE_STEP_BPS {
+        return Err(Error::InvalidFee);
+    }
     c.fee_bps = fee_bps;
     storage::set_config(&env, &c);
     config_changed(
@@ -186,7 +189,7 @@ pub(crate) fn set_grace(env: Env, admin: Address, grace_secs: u64) -> Result<(),
 
 pub(crate) fn set_durations(env: Env, admin: Address, min: u64, max: u64) -> Result<(), Error> {
     let mut c = require_admin(&env, &admin)?;
-    if min > max {
+    if min == 0 || min > max {
         return Err(Error::InvalidDeadline);
     }
     let old_min = c.min_duration_secs;
