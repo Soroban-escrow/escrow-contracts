@@ -88,6 +88,18 @@ pub(crate) fn release(
     pr_number: u64,
 ) -> Result<ReleaseSettlement, Error> {
     caller.require_auth();
+    release_authorized(env, caller, bounty_id, winner, pr_number)
+}
+
+/// Release body for a caller that has already authorized this invocation.
+/// `release_many` authorizes once and calls this per batch leg (#74).
+pub(crate) fn release_authorized(
+    env: Env,
+    caller: Address,
+    bounty_id: u64,
+    winner: Address,
+    pr_number: u64,
+) -> Result<ReleaseSettlement, Error> {
     let cfg = storage::get_config(&env)?;
     let mut b = storage::get_bounty(&env, bounty_id).ok_or(Error::BountyNotFound)?;
     if b.status != Status::Open {

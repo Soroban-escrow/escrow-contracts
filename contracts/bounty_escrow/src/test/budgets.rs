@@ -2,6 +2,7 @@ use std::{format, fs, println, string::String, vec, vec::Vec};
 
 use soroban_sdk::{
     testutils::{Address as _, Ledger as _},
+    token::StellarAssetClient,
     Address, BytesN, Env,
 };
 
@@ -98,7 +99,7 @@ fn measure_bounty_status() -> Measurement {
 fn measure_release(with_fee: bool) -> Measurement {
     let c = Ctx::new();
     if !with_fee {
-        c.client.set_fee(&c.admin, &0);
+        c.raise_fee(0);
     }
     let id = c.fund(1);
     c.client.release(&c.maintainer, &id, &c.winner, &0u64);
@@ -189,7 +190,7 @@ fn measure_remove_token() -> Measurement {
 
 fn measure_set_fee() -> Measurement {
     let c = Ctx::new();
-    c.client.set_fee(&c.admin, &500);
+    c.client.set_fee(&c.admin, &400);
     record("set_fee", &c)
 }
 
@@ -281,7 +282,9 @@ fn measure_release_split() -> Measurement {
 fn measure_claim() -> Measurement {
     let c = Ctx::new();
     let id = c.fund(1);
+    StellarAssetClient::new(&c.env, &c.token).set_authorized(&c.winner, &false);
     c.client.release(&c.maintainer, &id, &c.winner, &0u64);
+    StellarAssetClient::new(&c.env, &c.token).set_authorized(&c.winner, &true);
     c.client.claim(&c.winner, &id);
     record("claim", &c)
 }
@@ -305,13 +308,12 @@ fn measure_withdraw_fees() -> Measurement {
 
 fn measure_set_upgrade_delay() -> Measurement {
     let c = Ctx::new();
-    c.client.set_upgrade_delay(&c.admin, &(7 * DAY));
+    c.client.set_upgrade_delay(&c.admin, &(100 * DAY));
     record("set_upgrade_delay", &c)
 }
 
 fn measure_propose_upgrade() -> Measurement {
     let c = Ctx::new();
-    c.client.set_upgrade_delay(&c.admin, &(7 * DAY));
     let hash = c.env.deployer().upload_contract_wasm(WASM);
     c.client.propose_upgrade(&c.admin, &hash);
     record("propose_upgrade", &c)
@@ -319,16 +321,16 @@ fn measure_propose_upgrade() -> Measurement {
 
 fn measure_execute_upgrade() -> Measurement {
     let c = Ctx::new();
-    c.client.set_upgrade_delay(&c.admin, &0);
     let hash = c.env.deployer().upload_contract_wasm(WASM);
     c.client.propose_upgrade(&c.admin, &hash);
+    let ready = c.now() + 90 * DAY + GRACE;
+    c.set_time(ready);
     c.client.execute_upgrade(&c.admin);
     record("execute_upgrade", &c)
 }
 
 fn measure_cancel_upgrade() -> Measurement {
     let c = Ctx::new();
-    c.client.set_upgrade_delay(&c.admin, &(7 * DAY));
     let hash = c.env.deployer().upload_contract_wasm(WASM);
     c.client.propose_upgrade(&c.admin, &hash);
     c.client.cancel_upgrade(&c.admin);

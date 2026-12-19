@@ -43,7 +43,7 @@ decides *whether a payment is allowed at all*, and that is the part you should a
 | | |
 |---|---|
 | **Deployed on testnet** | [`CCEKBPYC…ZF3J4RKN`](https://stellar.expert/explorer/testnet/contract/CCEKBPYCWKNTXIQLXJHVAF7RYGUZZ6MITA7VVJBOK5BHXUO44ELZ4F4V) |
-| **Size** | 32,783 bytes of Wasm (40 KiB CI gate), 61 entry points |
+| **Size** | 32,783 bytes of Wasm (40 KiB CI gate), 62 entry points |
 | **Tests** | 63, including a property test of the funds invariant |
 | **Built with** | Rust 1.99.1 · `soroban-sdk` 29.0.1 · target `wasm32v1-none` |
 | **Audited** | ❌ **No.** See [Before mainnet](#before-mainnet). |
@@ -122,7 +122,7 @@ has always used. The effective values are printed before the deploy transaction 
 |---|---|---|
 | `FEE_BPS` | `300` | Fee in basis points passed to `init` (3%). Must be at most `1000`. |
 | `GRACE_SECS` | `259200` | Grace period after a bounty deadline, in seconds (3 days). |
-| `MIN_DURATION_SECS` | `86400` | Shortest allowed bounty duration, in seconds (1 day). |
+| `MIN_DURATION_SECS` | `86400` | Shortest allowed bounty duration, in seconds (1 day). Must be at least 1; zero is rejected by `init` and `set_durations`. |
 | `MAX_DURATION_SECS` | `7776000` | Longest allowed bounty duration, in seconds (90 days). |
 | `TOKEN_MIN` | `10000000` | Minimum funding amount per token, in stroops (1 USDC at 7 decimals). Applied to USDC if set, and to native XLM. |
 | `TOKEN_MAX` | `5000000000` | Maximum funding amount per token, in stroops (500 USDC at 7 decimals). Applied to USDC if set, and to native XLM. |
@@ -145,6 +145,7 @@ enforced by a build-time assertion.
 |---|---|---|
 | fund_bounty(params: FundBountyParams) -> id | maintainer | Not paused · token allowlisted · `min ≤ amount ≤ max` · deadline within the allowed window · **no active bounty already on this issue**. Snapshots the current fee. |
 | `release(caller, bounty_id, winner)` | maintainer, **or** the relayer if `relayer_allowed` | Status is `Open` · the winner is neither the maintainer nor the contract itself. Allowed *after* the deadline too, as long as no refund has happened. |
+| `release_many(caller, releases)` | same as `release`, per bounty | 1 to 20 `(bounty_id, winner, pr_number)` items paid in one atomic transaction (#74). Any failing leg reverts the whole batch. |
 | `release_split(caller, bounty_id, winners)` | same as `release` | 1–5 unique winners; shares total 10,000 bps. One fee is charged and rounding dust goes to the first winner. |
 | `refund(maintainer, bounty_id)` | maintainer only | Status is `Open` · `now ≥ deadline + grace`. Returns the full amount, **no fee**. Works while paused. |
 | `open_dispute(caller, bounty_id)` | maintainer or arbiter | Status is `Open`. Freezes release *and* refund. |
@@ -170,7 +171,8 @@ For the signer and argument coverage of every state-changing call, see
 `propose_upgrade` · `execute_upgrade` · `cancel_upgrade`
 
 `set_admin` requires **both** the current and the incoming admin to sign, so a typo cannot lock the
-contract. `pause` blocks `fund_bounty` and nothing else.
+contract. `pause` blocks `fund_bounty` and nothing else. `set_fee` moves at most 100 bps (1 percentage
+point) per call (#76). `init` and `set_durations` require `min_duration_secs` to be at least 1 (#75).
 
 ### Errors
 

@@ -32,7 +32,9 @@ fn admin_cannot_open_dispute_or_resolve() {
         Error::Unauthorized
     );
 
-    let disputed_id = disputed(&c);
+    c.env.mock_all_auths();
+    let disputed_id = c.fund(2);
+    c.client.open_dispute(&c.arbiter, &disputed_id);
     c.env.mock_auths(&[MockAuth {
         address: &c.admin,
         invoke: &MockAuthInvoke {
@@ -427,7 +429,7 @@ fn resolve_with_evidence_still_rejects_the_arbiter_as_winner() {
 #[test]
 fn resolve_at_max_fee_with_even_split_is_exact() {
     let c = Ctx::new();
-    c.client.set_fee(&c.admin, &crate::fees::MAX_FEE_BPS);
+    c.raise_fee(crate::fees::MAX_FEE_BPS);
     let id = disputed(&c);
     let maintainer_before = c.bal(&c.token, &c.maintainer);
 

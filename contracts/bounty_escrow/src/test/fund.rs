@@ -108,6 +108,48 @@ fn rejects_below_min_and_above_max() {
 }
 
 #[test]
+fn fund_bounty_accepts_exactly_min_and_max_amounts() {
+    let c = Ctx::new();
+    let deadline = c.now() + 2 * DAY;
+
+    // Exactly min_amount succeeds and keeps the token invariant.
+    let min_id = c.client.fund_bounty(&crate::FundBountyParams {
+        maintainer: c.maintainer.clone(),
+        repo_id: REPO,
+        issue: 1,
+        token: c.token.clone(),
+        amount: UNIT,
+        deadline,
+        relayer_allowed: true,
+    });
+    let min_bounty = c.client.get_bounty(&min_id);
+    assert_eq!(min_bounty.amount, UNIT);
+    assert_eq!(min_bounty.status, Status::Open);
+    assert_eq!(c.bal(&c.token, &c.maintainer), 10_000 * UNIT - UNIT);
+    assert_eq!(c.contract_bal(&c.token), UNIT);
+    assert_eq!(c.client.get_totals(&c.token).funded, UNIT);
+    c.assert_invariant(&c.token);
+
+    // Exactly max_amount succeeds and keeps the token invariant.
+    let max_id = c.client.fund_bounty(&crate::FundBountyParams {
+        maintainer: c.maintainer.clone(),
+        repo_id: REPO,
+        issue: 2,
+        token: c.token.clone(),
+        amount: 500 * UNIT,
+        deadline,
+        relayer_allowed: true,
+    });
+    let max_bounty = c.client.get_bounty(&max_id);
+    assert_eq!(max_bounty.amount, 500 * UNIT);
+    assert_eq!(max_bounty.status, Status::Open);
+    assert_eq!(c.bal(&c.token, &c.maintainer), 10_000 * UNIT - 501 * UNIT);
+    assert_eq!(c.contract_bal(&c.token), 501 * UNIT);
+    assert_eq!(c.client.get_totals(&c.token).funded, 501 * UNIT);
+    c.assert_invariant(&c.token);
+}
+
+#[test]
 fn rejects_deadline_too_soon_and_too_far() {
     let c = Ctx::new();
     let soon = c.client.try_fund_bounty(&crate::FundBountyParams {

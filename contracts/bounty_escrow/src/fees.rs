@@ -51,6 +51,10 @@ use crate::{
 
 pub const BPS_DENOMINATOR: i128 = 10_000;
 pub const MAX_FEE_BPS: u32 = 1_000;
+/// Largest fee change (in basis points) accepted by one `set_fee` call.
+/// A step of 100 bps (1 percentage point) gives maintainers warning before a
+/// large change can reach the 10% ceiling.
+pub const MAX_FEE_STEP_BPS: u32 = 100;
 
 fn mul_div(amount: i128, bps: u32) -> Result<i128, Error> {
     if amount < 0 {

@@ -5,7 +5,7 @@ use soroban_sdk::{
 };
 
 use super::setup::*;
-use crate::{Error, Status, WinnerShare};
+use crate::{Error, ReleaseBatchItem, Status, WinnerShare, MAX_RELEASE_BATCH};
 
 #[test]
 fn admin_cannot_release() {
@@ -236,7 +236,7 @@ fn release_on_disputed_rejected() {
 fn fee_snapshot_survives_fee_change_and_dust_goes_to_winner() {
     let c = Ctx::new();
     let id = c.fund_with(1, 33 * UNIT / 10 + 1, true); // fee rounds down
-    c.client.set_fee(&c.admin, &1_000);
+    c.raise_fee(1_000);
     c.client.release(&c.maintainer, &id, &c.winner, &0u64);
     let amount = 33 * UNIT / 10 + 1;
     let fee = amount * 300 / 10_000;
@@ -261,7 +261,7 @@ fn release_requires_caller_auth() {
 #[test]
 fn zero_fee_pays_treasury_nothing() {
     let c = Ctx::new();
-    c.client.set_fee(&c.admin, &0);
+    c.raise_fee(0);
     let id = c.fund(1);
     c.client.release(&c.maintainer, &id, &c.winner, &0u64);
     assert_eq!(c.bal(&c.token, &c.treasury), 0);
@@ -445,7 +445,7 @@ fn relayer_release_as_its_own_bounty_maintainer_takes_maintainer_path() {
 #[test]
 fn release_at_max_fee_pays_ninety_percent_and_accrues_ten_percent() {
     let c = Ctx::new();
-    c.client.set_fee(&c.admin, &crate::fees::MAX_FEE_BPS);
+    c.raise_fee(crate::fees::MAX_FEE_BPS);
     let id = c.fund(1);
 
     let settlement = c.client.release(&c.maintainer, &id, &c.winner, &0u64);
@@ -939,6 +939,111 @@ fn disable_relayer_is_one_way_and_blocks_future_relayer_release() {
             .unwrap(),
         Error::RelayerAlreadyDisabled
     );
+}
+
+#[test]
+fn release_many_pays_all_bounties_in_one_call() {
+    let c = Ctx::new();
+    let id1 = c.fund_with(1, 100 * UNIT, true);
+    let id2 = c.fund_with(2, 200 * UNIT, true);
+    let batch = soroban_sdk::vec![
+        &c.env,
+        ReleaseBatchItem {
+            bounty_id: id1,
+            winner: c.winner.clone(),
+            pr_number: 11,
+        },
+        ReleaseBatchItem {
+            bounty_id: id2,
+            winner: c.winner.clone(),
+            pr_number: 12,
+        },
+    ];
+
+    let settlements = c.client.release_many(&c.relayer, &batch);
+
+    assert_eq!(settlements.len(), 2);
+    assert_eq!(settlements.get(0).unwrap().net, 97 * UNIT);
+    assert_eq!(settlements.get(1).unwrap().net, 194 * UNIT);
+    assert_eq!(c.client.get_bounty(&id1).status, Status::Released);
+    assert_eq!(c.client.get_bounty(&id2).status, Status::Released);
+    assert_eq!(c.client.get_bounty(&id1).winner, Some(c.winner.clone()));
+    assert_eq!(c.bal(&c.token, &c.winner), 291 * UNIT);
+    let totals = c.client.get_totals(&c.token);
+    assert_eq!(totals.accrued_fees, 9 * UNIT);
+    assert_eq!(totals.released_net, 291 * UNIT);
+    c.assert_invariant(&c.token);
+}
+
+#[test]
+fn release_many_reverts_all_legs_when_one_fails() {
+    let c = Ctx::new();
+    let id1 = c.fund(1);
+    let id2 = c.fund(2);
+    let maintainer_before = c.bal(&c.token, &c.maintainer);
+    let batch = soroban_sdk::vec![
+        &c.env,
+        ReleaseBatchItem {
+            bounty_id: id1,
+            winner: c.winner.clone(),
+            pr_number: 21,
+        },
+        ReleaseBatchItem {
+            bounty_id: id2,
+            winner: c.maintainer.clone(),
+            pr_number: 22,
+        },
+    ];
+
+    let err = c
+        .client
+        .try_release_many(&c.maintainer, &batch)
+        .unwrap_err()
+        .unwrap();
+
+    assert_eq!(err, Error::SelfPayout);
+    // The first leg was rolled back with the failed transaction.
+    assert_eq!(c.client.get_bounty(&id1).status, Status::Open);
+    assert_eq!(c.client.get_bounty(&id2).status, Status::Open);
+    assert_eq!(c.client.active_bounty(&REPO, &1), Some(id1));
+    assert_eq!(c.bal(&c.token, &c.maintainer), maintainer_before);
+    assert_eq!(c.bal(&c.token, &c.winner), 0);
+    assert_eq!(c.contract_bal(&c.token), 200 * UNIT);
+    let totals = c.client.get_totals(&c.token);
+    assert_eq!(totals.accrued_fees, 0);
+    assert_eq!(totals.released_net, 0);
+    c.assert_invariant(&c.token);
+}
+
+#[test]
+fn release_many_rejects_empty_batch() {
+    let c = Ctx::new();
+    let empty = SVec::new(&c.env);
+    assert_eq!(
+        c.client
+            .try_release_many(&c.maintainer, &empty)
+            .unwrap_err()
+            .unwrap(),
+        Error::InvalidBatch
+    );
+
+    let id = c.fund(1);
+    let mut oversized = SVec::new(&c.env);
+    for pr in 0..=MAX_RELEASE_BATCH {
+        oversized.push_back(ReleaseBatchItem {
+            bounty_id: id,
+            winner: c.winner.clone(),
+            pr_number: pr as u64,
+        });
+    }
+    assert_eq!(
+        c.client
+            .try_release_many(&c.maintainer, &oversized)
+            .unwrap_err()
+            .unwrap(),
+        Error::InvalidBatch
+    );
+    assert_eq!(c.client.get_bounty(&id).status, Status::Open);
 }
 
 #[test]

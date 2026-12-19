@@ -24,7 +24,7 @@ pub enum Error {
     /// The calling address lacks the required role authorization or signature verification failed.
     ///
     /// Code: 3
-    /// Entry points: `release`, `release_split`, `refund`, `open_dispute`, `resolve`, `resolve_with_evidence`, `extend_deadline`, `top_up`, `claim`, `disable_relayer`, `cancel_bounty`, and admin functions.
+    /// Entry points: `release`, `release_split`, `release_many`, `refund`, `open_dispute`, `resolve`, `resolve_with_evidence`, `extend_deadline`, `top_up`, `claim`, `disable_relayer`, `cancel_bounty`, and admin functions.
     /// Recovery: Prompt the user to switch their connected wallet to the authorized role account (admin, maintainer, arbiter, or winner).
     Unauthorized = 3,
 
@@ -73,14 +73,14 @@ pub enum Error {
     /// No bounty record was found matching the supplied bounty ID.
     ///
     /// Code: 10
-    /// Entry points: `release`, `release_split`, `refund`, `refundable_at`, `open_dispute`, `resolve`, `resolve_with_evidence`, `extend_deadline`, `top_up`, `expire_dispute`, `claim`, `claim_maintainer`, `get_bounty`, `get_bounty_status`, `quote_release`, `quote_release_split`, `quote_resolve`, `disable_relayer`, `cancel_bounty`
+    /// Entry points: `release`, `release_split`, `release_many`, `refund`, `refundable_at`, `open_dispute`, `resolve`, `resolve_with_evidence`, `extend_deadline`, `top_up`, `expire_dispute`, `claim`, `claim_maintainer`, `get_bounty`, `get_bounty_status`, `quote_release`, `quote_release_split`, `quote_resolve`, `disable_relayer`, `cancel_bounty`
     /// Recovery: Display a 404 "Bounty Not Found" state; prompt user to verify the bounty ID.
     BountyNotFound = 10,
 
     /// Bounty is not in the required status for the requested operation.
     ///
     /// Code: 11
-    /// Entry points: `release`, `release_split`, `refund`, `open_dispute`, `resolve`, `resolve_with_evidence`, `extend_deadline`, `top_up`, `expire_dispute`, `quote_release_split`, `cancel_bounty`
+    /// Entry points: `release`, `release_split`, `release_many`, `refund`, `open_dispute`, `resolve`, `resolve_with_evidence`, `extend_deadline`, `top_up`, `expire_dispute`, `quote_release_split`, `cancel_bounty`
     /// Recovery: Refresh on-chain bounty status; disable incompatible action buttons and show a badge explaining the current status.
     InvalidStatus = 11,
 
@@ -94,7 +94,7 @@ pub enum Error {
     /// The recipient (winner) address matches the maintainer or the contract address.
     ///
     /// Code: 13
-    /// Entry points: `release`, `release_split`, `resolve`, `resolve_with_evidence`, `quote_release_split`
+    /// Entry points: `release`, `release_split`, `release_many`, `resolve`, `resolve_with_evidence`, `quote_release_split`
     /// Recovery: Prompt the user to enter a valid contributor recipient address; maintainer cannot pay themselves.
     SelfPayout = 13,
 
@@ -109,7 +109,7 @@ pub enum Error {
     ///
     /// Code: 15
     /// Entry points: `init`, `set_fee`, `set_token`, `quote_fee`
-    /// Recovery: Constrain fee input between 0% and 10% (0–1,000 bps) and alert admin if out of range.
+    /// Recovery: Constrain fee input between 0% and 10% (0-1,000 bps); `set_fee` moves at most 100 bps (1 percentage point) per call.
     InvalidFee = 15,
 
     /// Mathematical overflow occurred during fee calculation, basis points split, timestamp arithmetic, or balance accounting.
@@ -122,7 +122,7 @@ pub enum Error {
     /// Automated relayer release attempted on a bounty where the maintainer opted out (`relayer_allowed == false`).
     ///
     /// Code: 17
-    /// Entry points: `release`, `release_split`
+    /// Entry points: `release`, `release_split`, `release_many`
     /// Recovery: Inform user that automated relayer release is disabled for this bounty; prompt maintainer to sign the release directly.
     RelayerNotAllowed = 17,
 
@@ -164,14 +164,14 @@ pub enum Error {
     /// The arbiter named itself or the platform treasury address as resolution winner.
     ///
     /// Code: 23
-    /// Entry points: `resolve`, `resolve_with_evidence`
+    /// Entry points: `release`, `release_split`, `release_many`, `resolve`, `resolve_with_evidence`
     /// Recovery: Block recipient selection in dispute resolution form; remind arbiter that self or treasury awards are forbidden.
     ConflictOfInterest = 23,
 
     /// Relayer release volume has exceeded the configured fixed-window rate-limit quota for the token.
     ///
     /// Code: 24
-    /// Entry points: `release`, `release_split`
+    /// Entry points: `release`, `release_split`, `release_many`
     /// Recovery: Display relayer rate limit warning; advise waiting for the fixed window to reset or ask maintainer to release manually.
     RelayerLimitExceeded = 24,
 
@@ -288,4 +288,11 @@ pub enum Error {
     /// Entry points: `disable_relayer`
     /// Recovery: Disable the action; relayer release is already off for this bounty.
     RelayerAlreadyDisabled = 40,
+
+    /// `release_many` was called with an empty list or more entries than `MAX_RELEASE_BATCH`.
+    ///
+    /// Code: 41
+    /// Entry points: `release_many`
+    /// Recovery: Pass between 1 and 20 releases per batch and submit the rest in a new call.
+    InvalidBatch = 41,
 }
