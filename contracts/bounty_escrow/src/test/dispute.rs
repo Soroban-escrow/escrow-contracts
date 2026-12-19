@@ -349,7 +349,7 @@ fn resolve_with_evidence_still_rejects_the_arbiter_as_winner() {
     assert_eq!(r.unwrap_err().unwrap(), Error::ConflictOfInterest);
 }
 
-// ── Fee extremes and remove_token during a dispute (#107, #108) ──────────────
+// ── Fee extremes and remove_token during a dispute ──────────────
 
 #[test]
 fn resolve_at_max_fee_with_even_split_is_exact() {
@@ -375,7 +375,7 @@ fn resolve_at_max_fee_with_even_split_is_exact() {
     c.assert_invariant(&c.token);
 }
 
-// ── remove_token during a dispute (#108) ─────────────────────────────────────
+// ── remove_token during a dispute ─────────────────────────────────────
 
 #[test]
 fn remove_token_during_dispute_does_not_block_resolve() {
@@ -486,7 +486,7 @@ fn dispute_opened_after_refund_window_blocks_refund_and_resolves() {
     c.assert_invariant(&c.token);
 }
 
-// ── set_dispute_timeout applies to disputes already open (#291) ─────────────
+// ── set_dispute_timeout applies to disputes already open ─────────────
 
 /// `expire_dispute` reads the live timeout, not a snapshot. Changing the
 /// timeout therefore moves the expiry of disputes that are already open, in
@@ -529,7 +529,7 @@ fn set_dispute_timeout_moves_expiry_of_open_disputes() {
     assert_eq!(c.client.get_bounty(&lengthened).status, Status::Open);
 }
 
-// ── expire_dispute boundary (#290) ───────────────────────────────────────────
+// ── expire_dispute boundary ───────────────────────────────────────────
 
 /// Opens a dispute and checks that `expire_dispute` fails one second before
 /// `opened_at + timeout` and succeeds at exactly that second.

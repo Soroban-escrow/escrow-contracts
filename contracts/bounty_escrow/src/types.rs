@@ -35,14 +35,14 @@ pub struct Bounty {
     pub token: Address,
     pub amount: i128,
     pub fee_bps: u32,
-    /// #163: grace_secs in force at funding time, snapshotted so a later
+    /// grace_secs in force at funding time, snapshotted so a later
     /// `set_grace` call cannot extend the refund window on existing bounties.
     pub grace_secs: u64,
     pub deadline: u64,
     pub relayer_allowed: bool,
     pub status: Status,
     pub winner: Option<Address>,
-    // #183: created_at removed — derivable from the Funded event emitted
+    // created_at removed — derivable from the Funded event emitted
     // at creation time. Dropping it shrinks the serialised Bounty by ~16 bytes
     // (u64 + alignment), reducing rent and CPU on every set_bounty rewrite.
     // Migration cost: a one-time read of the Funded event for each bounty
@@ -137,11 +137,11 @@ pub struct Config {
     pub min_duration_secs: u64,
     pub max_duration_secs: u64,
     pub paused: bool,
-    /// Issue #175: Optional fast-pause key. Can call pause but never unpause or move funds.
+    /// Optional fast-pause key. Can call pause but never unpause or move funds.
     pub guardian: Option<Address>,
 }
 
-/// Initialization arguments grouped into one Soroban ABI value (#114).
+/// Initialization arguments grouped into one Soroban ABI value.
 ///
 /// This changes the function input shape but not the stored `Config` layout.
 #[contracttype]
@@ -157,7 +157,7 @@ pub struct InitParams {
     pub max_duration_secs: u64,
 }
 
-/// Funding arguments grouped into one Soroban ABI value (#114).
+/// Funding arguments grouped into one Soroban ABI value.
 ///
 /// This changes the function input shape but not the stored `Bounty` layout.
 #[contracttype]
@@ -285,7 +285,7 @@ impl Totals {
 
 /// Written by `open_dispute`. Its presence means the bounty has used its one dispute.
 /// `opened_by` is the maintainer or arbiter that opened it; `None` only for records
-/// written before #273.
+/// written before the fee-basis-points migration.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DisputeRecord {

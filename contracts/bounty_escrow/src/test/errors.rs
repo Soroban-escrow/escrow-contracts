@@ -1,6 +1,6 @@
 use crate::Error;
 
-/// #98: `Error` codes are part of the on-chain ABI once deployed — clients and
+/// `Error` codes are part of the on-chain ABI once deployed — clients and
 /// indexers persist them by number. This pins every variant's `u32` value so an
 /// accidental reorder fails CI instead of silently shipping. If a variant is
 /// added or renumbered, update this test and the `docs/CONTRACT.md` error

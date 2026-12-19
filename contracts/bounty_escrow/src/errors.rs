@@ -1,7 +1,7 @@
 use soroban_sdk::contracterror;
 
 /// Stable numbering: never renumber after deploy. Pinned by
-/// `test::errors::error_codes_are_pinned` (#98) — update that test and the
+/// `test::errors::error_codes_are_pinned` — update that test and the
 /// `docs/CONTRACT.md` error table together with any change here.
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
