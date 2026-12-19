@@ -7,7 +7,13 @@
 #   bash scripts/reproducible-build.sh
 set -euo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib-sha256.sh
+# shellcheck disable=SC1091 # shellcheck runs without -x; lib-sha256.sh is linted in scripts/*.sh
+source "$script_dir/lib-sha256.sh"
+require_sha256_tool
+
+cd "$script_dir/.."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -17,8 +23,8 @@ for i in 1 2; do
 done
 
 wasm=bounty_escrow.wasm
-h1="$(shasum -a 256 "$tmp/out1/$wasm" | cut -d' ' -f1)"
-h2="$(shasum -a 256 "$tmp/out2/$wasm" | cut -d' ' -f1)"
+h1="$(sha256_of "$tmp/out1/$wasm")"
+h2="$(sha256_of "$tmp/out2/$wasm")"
 echo "build 1: $h1"
 echo "build 2: $h2"
 if [ "$h1" != "$h2" ]; then

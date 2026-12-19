@@ -1,5 +1,9 @@
 SHELL := /bin/bash
 
+WASM_SIZE_LIMIT_FILE := wasm-size-limit
+WASM_SIZE_LIMIT := $(shell tr -d '[:space:]' < $(WASM_SIZE_LIMIT_FILE))
+WASM_SIZE_LIMIT_KIB := $(shell echo $$(( $(WASM_SIZE_LIMIT) / 1024 )))
+
 .PHONY: help build size reproducible docs test-scripts fmt clippy test shellcheck deny audit check ci smoke-local local-network local-network-stop clean
 
 .DEFAULT_GOAL := help
@@ -9,7 +13,7 @@ help:
 	  'make check        Run the local CI sequence: build, docs, fmt, clippy, tests, shellcheck' \
 	  'make ci           Run check plus cargo-deny and cargo-audit (both tools must be installed)' \
 	  'make build        Build the optimised Wasm and print its size and SHA-256' \
-	  'make size         Build, then fail if the Wasm exceeds 40 KiB' \
+	  'make size         Build, then fail if the Wasm exceeds $(WASM_SIZE_LIMIT_KIB) KiB ($(WASM_SIZE_LIMIT) bytes)' \
 	  'make reproducible Build twice from clean targets and compare the hashes' \
 	  'make docs         Check README.md and docs/CONTRACT.md against the contract source' \
 	  'make test-scripts Run the stubbed deploy-mainnet.sh tests' \
@@ -28,7 +32,7 @@ build:
 	./scripts/build.sh
 
 size: build
-	bash scripts/check-wasm-size.sh
+	WASM_SIZE_LIMIT_FILE=$(WASM_SIZE_LIMIT_FILE) bash scripts/check-wasm-size.sh
 
 reproducible:
 	bash scripts/reproducible-build.sh
@@ -38,6 +42,7 @@ docs:
 
 test-scripts:
 	bash scripts/tests/deploy-mainnet.test.sh
+	bash scripts/tests/sha256-helper.test.sh
 
 fmt:
 	cargo fmt --check
