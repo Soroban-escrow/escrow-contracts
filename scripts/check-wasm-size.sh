@@ -4,7 +4,13 @@
 # (bytes) so the script, Makefile and CI share one source of truth.
 # Override with MAX_WASM_BYTES for a one-off run.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib-sha256.sh
+# shellcheck disable=SC1091 # shellcheck runs without -x; lib-sha256.sh is linted in scripts/*.sh
+source "$script_dir/lib-sha256.sh"
+require_sha256_tool
+
+cd "$script_dir/.."
 
 WASM=${WASM:-target/wasm32v1-none/release/bounty_escrow.wasm}
 LIMIT_FILE=${WASM_SIZE_LIMIT_FILE:-wasm-size-limit}
@@ -31,14 +37,7 @@ if [ ! -f "$WASM" ]; then
 fi
 
 size=$(wc -c < "$WASM" | tr -d ' ')
-if command -v sha256sum >/dev/null 2>&1; then
-  hash=$(sha256sum "$WASM" | cut -d' ' -f1)
-elif command -v shasum >/dev/null 2>&1; then
-  hash=$(shasum -a 256 "$WASM" | cut -d' ' -f1)
-else
-  echo "error: neither sha256sum nor shasum is available; install coreutils or perl" >&2
-  exit 1
-fi
+hash="$(sha256_of "$WASM")"
 
 headroom=$(( MAX_WASM_BYTES - size ))
 ceiling_kib=$(( MAX_WASM_BYTES / 1024 ))

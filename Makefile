@@ -42,6 +42,7 @@ docs:
 
 test-scripts:
 	bash scripts/tests/deploy-mainnet.test.sh
+	bash scripts/tests/sha256-helper.test.sh
 
 fmt:
 	cargo fmt --check

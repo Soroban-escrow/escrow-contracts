@@ -6,12 +6,18 @@
 #
 #   bash scripts/verify-deployment.sh testnet
 #
-# Requires the stellar CLI and jq. Exits 1 on mismatch or when the record has no
-# valid wasm_hash yet.
+# Requires the stellar CLI, jq, and either sha256sum or shasum. Exits 1 on
+# mismatch or when the record has no valid wasm_hash yet.
 set -euo pipefail
 
 network="${1:?usage: verify-deployment.sh <network>}"
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib-sha256.sh
+# shellcheck disable=SC1091 # shellcheck runs without -x; lib-sha256.sh is linted in scripts/*.sh
+source "$script_dir/lib-sha256.sh"
+require_sha256_tool
+
+root="$(cd "$script_dir/.." && pwd)"
 record="$root/deployments/$network.json"
 [ -f "$record" ] || { echo "error: no deployment record at deployments/$network.json" >&2; exit 1; }
 
@@ -27,7 +33,7 @@ fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 stellar contract fetch --id "$id" --network "$network" --out-file "$tmp/on-chain.wasm" >/dev/null
-got="$(shasum -a 256 "$tmp/on-chain.wasm" | cut -d' ' -f1)"
+got="$(sha256_of "$tmp/on-chain.wasm")"
 
 if [ "$got" = "$want" ]; then
   echo "ok: $id runs the Wasm recorded for commit $commit"

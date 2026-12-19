@@ -7,6 +7,9 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/lib-sha256.sh
+# shellcheck disable=SC1091 # shellcheck runs without -x; lib-sha256.sh is linted in scripts/*.sh
+source "$root/scripts/lib-sha256.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -26,7 +29,7 @@ EOF
 chmod +x "$tmp/bin/curl" "$tmp/bin/stellar"
 
 printf 'fake wasm bytes' > "$tmp/bounty_escrow.wasm"
-good_hash="$(shasum -a 256 "$tmp/bounty_escrow.wasm" | cut -d' ' -f1)"
+good_hash="$(sha256_of "$tmp/bounty_escrow.wasm")"
 good_usdc="CUSDCGOOD"
 multisig='{"signers":[{"key":"GS1","weight":1},{"key":"GS2","weight":1}],"thresholds":{"low_threshold":1,"med_threshold":2,"high_threshold":2}}'
 single='{"signers":[{"key":"GS1","weight":1}],"thresholds":{"low_threshold":0,"med_threshold":0,"high_threshold":0}}'

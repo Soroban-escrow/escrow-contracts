@@ -25,7 +25,13 @@ if [ "$dry_run" -eq 0 ] && [ "$approved" -eq 0 ]; then
   exit 1
 fi
 
-cd "$(dirname "$0")/.."
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib-sha256.sh
+# shellcheck disable=SC1091 # shellcheck runs without -x; lib-sha256.sh is linted in scripts/*.sh
+source "$script_dir/lib-sha256.sh"
+require_sha256_tool
+
+cd "$script_dir/.."
 : "${ADMIN:?}" "${ARBITER:?}" "${TREASURY:?}" "${RELAYER:?}" "${MAINNET_USDC:?}" "${EXPECTED_WASM_SHA256:?}"
 
 HORIZON_URL="${HORIZON_URL:-https://horizon.stellar.org}"
@@ -62,7 +68,7 @@ cap_respected() {
 }
 
 wasm_hash_matches() {
-  [ "$(shasum -a 256 "$WASM" | cut -d' ' -f1)" = "$EXPECTED_WASM_SHA256" ]
+  [ "$(sha256_of "$WASM")" = "$EXPECTED_WASM_SHA256" ]
 }
 
 failures=0
