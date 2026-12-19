@@ -196,7 +196,10 @@ jobs:
           DEPLOYMENT_FILE: deployments/local.json
         run: |
           ./scripts/deploy-testnet.sh
+          bash scripts/verify-deployment.sh local
           ./scripts/smoke-testnet.sh
+      - name: verify recorded testnet deployment
+        run: bash scripts/verify-deployment.sh testnet
       - name: stop local Stellar network
         if: always()
         run: stellar container stop local
