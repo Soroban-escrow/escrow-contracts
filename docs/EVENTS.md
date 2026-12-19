@@ -676,3 +676,128 @@ Emitted when a contract upgrade is finalized on-chain via `execute_upgrade`.
   }
 }
 ```
+
+
+---
+
+## Decoded Example Payloads (`stellar events` / RPC)
+
+When querying events with `stellar events --output json` or decoding Soroban RPC `getEvents` XDR (`topic` and `value`), `#[topic]` fields appear in `topics` in declaration order (after the namespace `"bounty"` and action symbol), while remaining struct fields appear in `value`.
+
+### Filtering by Topic with `stellar events`
+
+```bash
+# All events for the contract from a starting ledger
+stellar events --id <CONTRACT_ID> --start-ledger <LEDGER> --output json
+
+# Filter by namespace + action topic (topics[0] = "bounty", topics[1] = "funded")
+stellar events --id <CONTRACT_ID> --start-ledger <LEDGER> --topic bounty,funded --output json
+
+# Filter all lifecycle events for bounty id 42 (topics[2] = u64(42))
+stellar events --id <CONTRACT_ID> --start-ledger <LEDGER> --topic bounty,*,42 --output json
+```
+
+### Example Decoded Event JSON
+
+```json
+[
+  {
+    "event": "funded",
+    "topics": ["bounty", "funded", 42],
+    "value": {
+      "maintainer": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+      "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "amount": "1000000000",
+      "deadline": 1786806000
+    }
+  },
+  {
+    "event": "released",
+    "topics": ["bounty", "released", 42],
+    "value": {
+      "winner": "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB2B",
+      "payout": "950000000",
+      "fee": "50000000",
+      "deferred": false
+    }
+  },
+  {
+    "event": "released_split",
+    "topics": ["bounty", "released_split", 42],
+    "value": {
+      "winners": ["GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB2B"],
+      "payouts": ["950000000"],
+      "fee": "50000000"
+    }
+  },
+  {
+    "event": "refunded",
+    "topics": ["bounty", "refunded", 42],
+    "value": {
+      "maintainer": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+      "amount": "1000000000"
+    }
+  },
+  {
+    "event": "disputed",
+    "topics": ["bounty", "disputed", 42],
+    "value": {
+      "opener": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+    }
+  },
+  {
+    "event": "resolved",
+    "topics": ["bounty", "resolved", 42],
+    "value": {
+      "arbiter": "GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC3C",
+      "winner_bps": 7000
+    }
+  },
+  {
+    "event": "evidence",
+    "topics": ["bounty", "evidence", 42],
+    "value": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  {
+    "event": "claimed",
+    "topics": ["bounty", "claimed", 42],
+    "value": {
+      "winner": "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB2B",
+      "amount": "950000000"
+    }
+  },
+  {
+    "event": "topped_up",
+    "topics": ["bounty", "topped_up", 42],
+    "value": {
+      "maintainer": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+      "added": "250000000"
+    }
+  },
+  {
+    "event": "deadline_extended",
+    "topics": ["bounty", "deadline_extended", 42],
+    "value": {
+      "new_deadline": 1789484400
+    }
+  },
+  {
+    "event": "dispute_expired",
+    "topics": ["bounty", "dispute_expired", 42],
+    "value": {
+      "maintainer": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+      "amount": "1000000000"
+    }
+  }
+]
+```
+
+### Regenerating Examples
+
+Run the testnet smoke script (`./scripts/smoke-testnet.sh`) or a local Soroban sandbox test, then inspect the emitted events with:
+
+```bash
+stellar events --id <CONTRACT_ID> --start-ledger <START_LEDGER> --output json
+```
