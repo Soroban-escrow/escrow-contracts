@@ -61,7 +61,7 @@ bounty_fee() { inv admin get_bounty --id "$1" | python3 -c 'import json,sys; pri
 # Extract bounty_id from fund_bounty response (returned as a string)
 extract_bounty_id() { python3 -c 'import json,sys; print(int(json.load(sys.stdin)))'; }
 
-# #114: pass FundBountyParams as JSON. The i128 amount must be a JSON string,
+# pass FundBountyParams as JSON. The i128 amount must be a JSON string,
 # whereas u64 and bool fields are represented as JSON numbers and booleans.
 fund_params() {
   local issue=$1 relayer_allowed=$2

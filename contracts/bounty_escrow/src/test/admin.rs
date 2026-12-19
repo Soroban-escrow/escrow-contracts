@@ -707,7 +707,7 @@ fn legacy_instance_token_is_read_until_rewritten_to_persistent_storage() {
     assert_eq!(c.client.get_token(&legacy).unwrap().min_amount, 2);
 }
 
-/// #99: `get_totals` and `get_token` are read-only views. An unseen token must
+/// `get_totals` and `get_token` are read-only views. An unseen token must
 /// read as zero/`None` without ever writing a record for it, and the same
 /// goes for a token after `remove_token` — otherwise a view call could grow
 /// storage for tokens nobody configured.

@@ -106,7 +106,7 @@ fn refund_blocked_when_dispute_opened_after_refund_window() {
     assert_eq!(r.unwrap_err().unwrap(), Error::InvalidStatus);
 }
 
-/// #100: one maintainer's authority must never reach another maintainer's
+/// one maintainer's authority must never reach another maintainer's
 /// bounty. `Error::Unauthorized` on refund, with no effect on B's balance or
 /// bounty A's status.
 #[test]
@@ -126,7 +126,7 @@ fn maintainer_b_cannot_refund_maintainer_as_bounty() {
     assert_eq!(c.client.get_bounty(&id_a).status, Status::Refunded);
 }
 
-/// #163: grace_secs is snapshotted at funding time.
+/// grace_secs is snapshotted at funding time.
 /// Raising grace after a bounty is funded must not push that bounty's refund window.
 #[test]
 fn grace_snapshot_at_funding_time_isolates_existing_bounty() {
@@ -175,7 +175,7 @@ fn refund_returns_overflow_when_deadline_plus_grace_overflows() {
     c.assert_invariant(&c.token);
 }
 
-/// #295: refund uses the stored (extended) deadline.
+/// refund uses the stored (extended) deadline.
 #[test]
 fn refund_after_extend_deadline_uses_new_deadline() {
     let c = Ctx::new();

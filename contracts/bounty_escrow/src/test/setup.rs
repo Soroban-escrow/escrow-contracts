@@ -144,7 +144,7 @@ impl<'a> Ctx<'a> {
 
     /// A second maintainer, independent of `Ctx::maintainer` and funded on
     /// `token`, for testing that one maintainer's authority never reaches
-    /// another maintainer's bounty (#100).
+    /// another maintainer's bounty.
     pub fn second_maintainer(&self) -> Address {
         let other = Address::generate(&self.env);
         StellarAssetClient::new(&self.env, &self.token).mint(&other, &(10_000 * UNIT));

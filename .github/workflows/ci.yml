@@ -112,6 +112,8 @@ jobs:
       # shellcheck ships preinstalled on the ubuntu runners.
       - run: shellcheck --version
       - run: shellcheck scripts/*.sh scripts/tests/*.sh
+      - name: forbid internal issue numbers in source comments
+        run: '! grep -rnE "#[0-9]+" contracts/ scripts/'
 
   audit:
     runs-on: ubuntu-latest

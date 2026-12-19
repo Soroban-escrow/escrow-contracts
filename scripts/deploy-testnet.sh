@@ -34,7 +34,7 @@ echo "  token min=$TOKEN_MIN max=$TOKEN_MAX"
 echo "  usdc=${TESTNET_USDC:-<unset>} admin=$ADMIN arbiter=$ARBITER treasury=$TREASURY relayer=$RELAYER"
 ID=$(stellar contract deploy --wasm "$W" --source "$ADMIN" --network "$NETWORK")
 addr() { stellar keys address "$1"; }
-# #114: init now accepts one contracttype struct as --params (a JSON object).
+# init now accepts one contracttype struct as --params (a JSON object).
 INIT_PARAMS=$(jq -nc \
   --arg admin "$(addr "$ADMIN")" --arg relayer "$(addr "$RELAYER")" \
   --arg arbiter "$(addr "$ARBITER")" --arg treasury "$(addr "$TREASURY")" \
