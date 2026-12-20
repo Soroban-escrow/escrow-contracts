@@ -17,6 +17,8 @@ extern crate std;
 
 pub mod auth;
 pub mod errors;
+pub mod fee_override;
+pub mod hostile_token;
 pub mod events;
 pub mod math;
 pub mod storage;

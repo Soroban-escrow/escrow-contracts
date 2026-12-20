@@ -2,7 +2,7 @@ WASM_TARGET := wasm32v1-none
 WASM_DIR    := target/$(WASM_TARGET)/release
 CONTRACTS   := escrow stream vesting recurring batch_payout
 
-.PHONY: all build test test-all test-contracts fmt fmt-check lint audit optimize wasm-size specs clean ci coverage check-error-docs verify-deployments check-deployments check-wasm-sizes
+.PHONY: all build test test-fast test-all test-contracts fmt fmt-check lint audit optimize wasm-size specs clean ci coverage check-error-docs verify-deployments check-deployments check-wasm-sizes
 
 all: build test
 
@@ -15,6 +15,11 @@ build:
 # Tests run on the host, not on wasm -- soroban_sdk::testutils needs std.
 test:
 	$(MAKE) test-all
+
+# #346: fast unit tests only. Skips the host-only deployment integration crate
+# and keeps contributors from waiting on Wasm builds.
+test-fast:
+	cargo test --workspace --exclude sororail-integration-tests
 
 test-all:
 	cargo nextest run --workspace
