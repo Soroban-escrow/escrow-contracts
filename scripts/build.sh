@@ -1,21 +1,13 @@
 #!/usr/bin/env bash
 # Optimized wasm build; prints hash and size.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib-sha256.sh
+# shellcheck disable=SC1091 # shellcheck runs without -x; lib-sha256.sh is linted in scripts/*.sh
+source "$script_dir/lib-sha256.sh"
+require_sha256_tool
 
-# Print the SHA-256 hex digest of a file. Prefers sha256sum (GNU coreutils,
-# common on Linux/CI) and falls back to shasum -a 256 (macOS, perl-based).
-# Both print "<hash>  <file>", so the first field is taken.
-sha256_of() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | cut -d' ' -f1
-  elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$1" | cut -d' ' -f1
-  else
-    echo "error: neither sha256sum nor shasum is available; install coreutils or perl to hash $1" >&2
-    return 1
-  fi
-}
+cd "$script_dir/.."
 
 stellar contract build --locked
 W=target/wasm32v1-none/release/bounty_escrow.wasm

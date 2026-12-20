@@ -61,6 +61,8 @@ jobs:
       # the upgrade test embeds the built wasm, so build before fmt/clippy/test
       - run: ./scripts/build.sh
       - name: check wasm size
+        env:
+          WASM_SIZE_LIMIT_FILE: wasm-size-limit
         run: bash scripts/check-wasm-size.sh
       - run: bash scripts/reproducible-build.sh
       - run: python3 scripts/check_contract_docs.py
@@ -76,6 +78,7 @@ jobs:
             exit 1
           fi
       - run: bash scripts/tests/deploy-mainnet.test.sh
+      - run: bash scripts/tests/sha256-helper.test.sh
       - run: cargo fmt --check
       # The stricter lint set lives in [workspace.lints] in Cargo.toml; -D warnings makes every hit fail CI.
       - run: cargo clippy --all-targets --locked -- -D warnings
@@ -212,7 +215,10 @@ jobs:
           DEPLOYMENT_FILE: deployments/local.json
         run: |
           ./scripts/deploy-testnet.sh
+          bash scripts/verify-deployment.sh local
           ./scripts/smoke-testnet.sh
+      - name: verify recorded testnet deployment
+        run: bash scripts/verify-deployment.sh testnet
       - name: stop local Stellar network
         if: always()
         run: stellar container stop local
