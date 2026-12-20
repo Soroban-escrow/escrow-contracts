@@ -175,24 +175,6 @@ pub struct FundBountyParams {
     pub relayer_allowed: bool,
 }
 
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RolesConfig {
-    pub admin: Address,
-    pub relayer: Address,
-    pub arbiter: Address,
-    pub treasury: Address,
-}
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PolicyConfig {
-    pub fee_bps: u32,
-    pub grace_secs: u64,
-    pub min_duration_secs: u64,
-    pub max_duration_secs: u64,
-}
-
 /// Per-token accounting.
 ///
 /// Books invariant: `funded == released_net + fees + refunded + held`.
@@ -351,6 +333,8 @@ pub struct ResolveSettlement {
 #[contracttype]
 pub enum DataKey {
     Config,
+    // Reserved legacy keys; never written by this version. Kept only so removing
+    // them does not shift the positional encoding of every later variant (#310).
     Roles,
     Policy,
     Paused,
