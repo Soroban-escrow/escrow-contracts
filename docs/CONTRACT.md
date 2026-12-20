@@ -329,9 +329,9 @@ Ledgers close about every 5 s (17,280 per day). `storage.rs` sets `TTL_THRESHOLD
 | `DataKey` | Storage | Bumped by | Consequence if it expires |
 |---|---|---|---|
 | `Config` | instance | `get_config`/`set_config` on config reads and writes; `bump_instance` | Instance data unavailable; calls return `NotInitialized` until restored. |
-| `Roles`, `Policy`, `Paused` | instance | Reserved legacy keys; never written by this version | None (unused). |
+| `Roles`, `Policy`, `Paused` | instance | Reserved legacy keys; never written by this version. Kept solely to preserve the positional encoding of later `DataKey` variants (#310). | None (unused). |
 | `NextId` | instance | Written by `next_id` during `fund_bounty`; instance refresh and `bump` | Bounty ID counter lost/reset; instance keys expire together. |
-| `Bounty(id)` | persistent | Legacy single-record layout; superseded by `BountyTerms` + `BountyState` and never written by this version | None (unused). |
+| `Bounty(id)` | persistent | Legacy single-record layout; reads fall back to it until the first write rewrites `BountyTerms` + `BountyState` and deletes this key; `bump` extends it while unmigrated | Before migration, a lost legacy entry makes the bounty unreadable and strands funds; after migration, none (unused). |
 | `BountyTerms(id)`, `BountyState(id)` | persistent | Writes via `set_bounty`/`set_bounty_state`; `get_bounty` and lifecycle calls; `bump` (nonterminal) to max TTL; `get_bounties` for nonterminal entries | Bounty reads return `BountyNotFound`; funds stay in the contract until restored. |
 | `ActiveByIssue(repo_id, issue)` | persistent | `set_active` at funding; `active_bounty`; `bump` (nonterminal) to max TTL; removed by `clear_active` when terminal | Issue lock lost: the same `(repo_id, issue)` can be funded again and `active_bounty` returns `None`. |
 | `Token(token)` | persistent (legacy instance fallback) | `set_token`; `get_token` when present | Token treated as not allowlisted (`TokenNotAllowed`); `remove_token` also fails with `TokenNotAllowed`. |

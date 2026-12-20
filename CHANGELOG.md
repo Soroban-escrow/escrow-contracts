@@ -22,9 +22,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - **`set_dispute_timeout` error (#261):** A zero timeout now returns the new `InvalidTimeout` (36) instead of `InvalidDeadline` (8).
 - **`bump` error (#260):** A list longer than `MAX_BUMP_LIMIT` now returns the new `BatchTooLarge` (37) instead of `AmountTooLarge` (7).
 - **Release winners (#251):** `release` and `release_split` reject the arbiter and the treasury as a winner with `ConflictOfInterest` (23), matching `resolve`. *Behaviour change:* a release previously paid these addresses.
+- **Unused storage declarations cleaned up (#310):** Removed the unreferenced `RolesConfig` and `PolicyConfig` structs. `DataKey::{Roles, Policy, Paused}` remain reserved to preserve key discriminants; no contract spec, binding, or storage layout change.
 
 ### Fixed
 - **Relayer limit wording (#257):** The relayer cap is a fixed window, not a rolling one. Docs and rustdoc now say so. A relayer can release up to twice the cap across a window boundary.
+- **Legacy bounty storage fallback (#309):** `read_bounty` and `peek_bounty_state` now fall back to the legacy `DataKey::Bounty(id)` single-record layout when `BountyTerms`/`BountyState` are missing. The first write rewrites it into terms plus state and removes the legacy key. No interface change.
 
 ### Added
 - **`InvalidTimeout` (36)** and **`BatchTooLarge` (37)** error variants (#261, #260).
