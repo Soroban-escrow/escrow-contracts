@@ -508,3 +508,20 @@ pub fn set_pending_upgrade(env: &Env, pending: &PendingUpgrade) {
 pub fn clear_pending_upgrade(env: &Env) {
     env.storage().instance().remove(&DataKey::PendingUpgrade);
 }
+
+/// Relayers allowed besides `Config.relayer` (#69). Empty on deployments that never added one.
+pub fn get_extra_relayers(env: &Env) -> Vec<Address> {
+    env.storage()
+        .instance()
+        .get(&DataKey::Relayers)
+        .unwrap_or_else(|| Vec::new(env))
+}
+
+pub fn set_extra_relayers(env: &Env, relayers: &Vec<Address>) {
+    if relayers.is_empty() {
+        env.storage().instance().remove(&DataKey::Relayers);
+    } else {
+        env.storage().instance().set(&DataKey::Relayers, relayers);
+    }
+    bump_instance(env);
+}

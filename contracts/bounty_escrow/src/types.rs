@@ -188,7 +188,8 @@ pub struct PendingUpgrade {
 pub struct Config {
     /// Account authorized to update configuration, pause/unpause, and propose upgrades.
     pub admin: Address,
-    /// Account authorized to release opted-in bounties within configured rolling caps.
+    /// Primary account authorized to release opted-in bounties within configured rolling caps.
+    /// More relayers can be listed with `add_relayer` (#69); `relayers` returns the whole set.
     pub relayer: Address,
     /// Account authorized to open disputes and resolve disputed bounties.
     pub arbiter: Address,
@@ -476,4 +477,7 @@ pub enum DataKey {
     UpgradeDelay,
     /// Currently active `PendingUpgrade` proposal in instance storage.
     PendingUpgrade,
+    /// Relayers allowed besides `Config.relayer` (#69), a `Vec<Address>` in instance storage. Kept out of
+    /// `Config` so existing deployments keep decoding their config.
+    Relayers,
 }

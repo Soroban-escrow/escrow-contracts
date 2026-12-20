@@ -43,7 +43,7 @@ decides *whether a payment is allowed at all*, and that is the part you should a
 | | |
 |---|---|
 | **Deployed on testnet** | [`CCEKBPYC…ZF3J4RKN`](https://stellar.expert/explorer/testnet/contract/CCEKBPYCWKNTXIQLXJHVAF7RYGUZZ6MITA7VVJBOK5BHXUO44ELZ4F4V) |
-| **Size** | 32,783 bytes of Wasm (40 KiB CI gate), 62 entry points |
+| **Size** | 32,783 bytes of Wasm (40 KiB CI gate), 65 entry points |
 | **Tests** | 63, including a property test of the funds invariant |
 | **Built with** | Rust 1.99.1 · `soroban-sdk` 29.0.1 · target `wasm32v1-none` |
 | **Audited** | ❌ **No.** See [Before mainnet](#before-mainnet). |
@@ -167,7 +167,7 @@ For the signer and argument coverage of every state-changing call, see
 [the signature authorisation reference](docs/CONTRACT.md#signature-authorisation).
 
 `init` · `set_token` · `remove_token` · `set_fee` · `set_relayer` · `set_arbiter` · `set_treasury` ·
-`set_grace` · `set_durations` · `set_relayer_limit` · `set_admin` · `pause` · `unpause` ·
+`set_grace` · `set_durations` · `set_relayer_limit` · `add_relayer` · `remove_relayer` · `set_admin` · `pause` · `unpause` ·
 `propose_upgrade` · `execute_upgrade` · `cancel_upgrade`
 
 `set_admin` requires **both** the current and the incoming admin to sign, so a typo cannot lock the

@@ -23,7 +23,7 @@ pub use errors::Error;
 use math::{add, sub};
 pub use types::{
     Bounty, ClaimRecord, Config, DataKey, DisputeRecord, FundBountyParams, InitParams,
-    ReleaseBatchItem, RelayerLimit, RelayerQuota, SplitPayout, Status, TokenLimits, Totals,
+    RelayerLimit, RelayerQuota, ReleaseBatchItem, SplitPayout, Status, TokenLimits, Totals,
     WinnerShare,
 };
 use types::{PendingUpgrade, RefundSettlement, ReleaseSettlement, ResolveSettlement};
@@ -35,6 +35,8 @@ const MAX_WINNERS: u32 = 5;
 pub const MAX_BUMP_LIMIT: u32 = 50;
 /// Largest number of releases accepted by one `release_many` call (#74).
 pub const MAX_RELEASE_BATCH: u32 = 20;
+/// Most relayers the contract authorizes at once, `Config.relayer` included (#69).
+pub const MAX_RELAYERS: u32 = 5;
 
 #[contract]
 pub struct BountyEscrow;
@@ -119,15 +121,26 @@ enum ReleaseRole {
     Relayer,
 }
 
-fn authorize_release(caller: &Address, b: &Bounty, cfg: &Config) -> Result<ReleaseRole, Error> {
-    // #101: the maintainer check runs first, so if `cfg.relayer` has been
+/// `true` when `who` is `Config.relayer` or one of the relayers added with `add_relayer` (#69).
+fn is_relayer(env: &Env, cfg: &Config, who: &Address) -> bool {
+    *who == cfg.relayer || storage::get_extra_relayers(env).contains(who)
+}
+
+fn authorize_release(
+    env: &Env,
+    caller: &Address,
+    b: &Bounty,
+    cfg: &Config,
+) -> Result<ReleaseRole, Error> {
+    // #101: the maintainer check runs first, so if a relayer has been
     // set to this same address, that release takes the maintainer path —
     // `relayer_allowed` and the relayer rate limit are not consulted at all.
     // `SelfPayout` and every other release check still apply as normal.
     if *caller == b.maintainer {
         return Ok(ReleaseRole::Maintainer);
     }
-    if *caller != cfg.relayer {
+    // #69: any listed relayer may release; they share the per-token rate limit.
+    if !is_relayer(env, cfg, caller) {
         return Err(Error::Unauthorized);
     }
     if !b.relayer_allowed {
@@ -848,6 +861,66 @@ impl BountyEscrow {
     /// - `Error::Unauthorized`: Caller is not the admin.
     pub fn set_relayer(env: Env, admin: Address, relayer: Address) -> Result<(), Error> {
         admin::set_relayer(env, admin, relayer)
+    }
+
+    /// Authorizes one more relayer address for automated bounty releases (#69).
+    ///
+    /// Lets a new relayer key run alongside the old one during a rotation, or several relayers
+    /// run in parallel. Every listed relayer shares the per-token relayer rate limit.
+    ///
+    /// # Arguments
+    /// - `admin`: the contract admin.
+    /// - `relayer`: the address to authorize.
+    ///
+    /// # Caller
+    /// Requires authorization from `admin`.
+    ///
+    /// # Checks
+    /// - Caller must be the configured contract admin.
+    /// - `relayer` must not already be listed, and the set may hold at most `MAX_RELAYERS` (5) addresses.
+    ///
+    /// # Errors
+    /// - `Error::NotInitialized`: Contract has not been initialized.
+    /// - `Error::Unauthorized`: Caller is not the admin.
+    /// - `Error::RelayerAlreadyListed`: `relayer` is already an authorized relayer.
+    /// - `Error::TooManyRelayers`: The set already holds `MAX_RELAYERS` addresses.
+    pub fn add_relayer(env: Env, admin: Address, relayer: Address) -> Result<(), Error> {
+        admin::add_relayer(env, admin, relayer)
+    }
+
+    /// Revokes a relayer address (#69). `release` rejects it as `Unauthorized` from then on.
+    ///
+    /// Removing `Config.relayer` promotes the oldest added relayer in its place.
+    ///
+    /// # Arguments
+    /// - `admin`: the contract admin.
+    /// - `relayer`: the address to revoke.
+    ///
+    /// # Caller
+    /// Requires authorization from `admin`.
+    ///
+    /// # Checks
+    /// - Caller must be the configured contract admin.
+    /// - `relayer` must be listed, and must not be the only relayer.
+    ///
+    /// # Errors
+    /// - `Error::NotInitialized`: Contract has not been initialized.
+    /// - `Error::Unauthorized`: Caller is not the admin.
+    /// - `Error::RelayerNotListed`: `relayer` is not an authorized relayer.
+    /// - `Error::LastRelayer`: `relayer` is the only relayer.
+    pub fn remove_relayer(env: Env, admin: Address, relayer: Address) -> Result<(), Error> {
+        admin::remove_relayer(env, admin, relayer)
+    }
+
+    /// Every authorized relayer (#69): `Config.relayer` first, then the added ones in the order they were added.
+    ///
+    /// # Errors
+    /// - `Error::NotInitialized`: Contract has not been initialized.
+    pub fn relayers(env: Env) -> Result<Vec<Address>, Error> {
+        let cfg = storage::get_config(&env)?;
+        let mut all = Vec::from_array(&env, [cfg.relayer]);
+        all.append(&storage::get_extra_relayers(&env));
+        Ok(all)
     }
 
     /// Updates the authorized arbiter address for opening and resolving disputes.

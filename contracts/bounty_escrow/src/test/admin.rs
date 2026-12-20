@@ -154,7 +154,10 @@ fn set_fee_is_bounded_per_call() {
     c.client.set_fee(&c.admin, &0);
     assert_eq!(c.client.get_config().fee_bps, 0);
     assert_eq!(
-        c.client.try_set_fee(&c.admin, &(step + 1)).unwrap_err().unwrap(),
+        c.client
+            .try_set_fee(&c.admin, &(step + 1))
+            .unwrap_err()
+            .unwrap(),
         Error::InvalidFee
     );
 }
@@ -987,6 +990,14 @@ fn all_state_changing_entry_points_before_init_return_not_initialized() {
             cl.try_set_relayer(&a, &b).unwrap_err().unwrap(),
         ),
         (
+            "add_relayer",
+            cl.try_add_relayer(&a, &b).unwrap_err().unwrap(),
+        ),
+        (
+            "remove_relayer",
+            cl.try_remove_relayer(&a, &b).unwrap_err().unwrap(),
+        ),
+        (
             "set_arbiter",
             cl.try_set_arbiter(&a, &b).unwrap_err().unwrap(),
         ),
@@ -1061,7 +1072,9 @@ fn all_state_changing_entry_points_before_init_return_not_initialized() {
         ),
         (
             "release_many",
-            cl.try_release_many(&a, &release_batch).unwrap_err().unwrap(),
+            cl.try_release_many(&a, &release_batch)
+                .unwrap_err()
+                .unwrap(),
         ),
         ("refund", cl.try_refund(&a, &1).unwrap_err().unwrap()),
         (
@@ -1153,4 +1166,136 @@ fn views_before_init_return_documented_errors_or_defaults() {
     );
     assert_eq!(cl.bounty_count(), 0);
     assert!(cl.get_bounties(&1, &10).is_empty());
+}
+
+// ---- #69: more than one relayer -------------------------------------------------------------
+
+#[test]
+fn admin_adds_and_removes_relayers() {
+    let c = Ctx::new();
+    let r2 = Address::generate(&c.env);
+    let r3 = Address::generate(&c.env);
+    assert_eq!(
+        c.client.relayers(),
+        soroban_sdk::vec![&c.env, c.relayer.clone()]
+    );
+
+    c.client.add_relayer(&c.admin, &r2);
+    let added = crate::events::ConfigChanged {
+        field: soroban_sdk::symbol_short!("relay_add"),
+        old_value: None,
+        new_value: Some(crate::events::ConfigValue::Role(r2.clone())),
+    };
+    assert_eq!(
+        c.env.events().all().events().last().unwrap(),
+        &added.to_xdr(&c.env, &c.client.address)
+    );
+    c.client.add_relayer(&c.admin, &r3);
+    assert_eq!(
+        c.client.relayers(),
+        soroban_sdk::vec![&c.env, c.relayer.clone(), r2.clone(), r3.clone()]
+    );
+
+    c.client.remove_relayer(&c.admin, &r2);
+    let removed = crate::events::ConfigChanged {
+        field: soroban_sdk::symbol_short!("relay_rm"),
+        old_value: Some(crate::events::ConfigValue::Role(r2.clone())),
+        new_value: None,
+    };
+    assert_eq!(
+        c.env.events().all().events().last().unwrap(),
+        &removed.to_xdr(&c.env, &c.client.address)
+    );
+    assert_eq!(
+        c.client.relayers(),
+        soroban_sdk::vec![&c.env, c.relayer.clone(), r3.clone()]
+    );
+
+    // removing the primary promotes the oldest added relayer, so a rotation needs no hard cutover
+    c.client.remove_relayer(&c.admin, &c.relayer);
+    assert_eq!(c.client.get_config().relayer, r3);
+    assert_eq!(c.client.relayers(), soroban_sdk::vec![&c.env, r3]);
+}
+
+#[test]
+fn set_relayer_does_not_list_an_added_relayer_twice() {
+    let c = Ctx::new();
+    let r2 = Address::generate(&c.env);
+    c.client.add_relayer(&c.admin, &r2);
+    c.client.set_relayer(&c.admin, &r2);
+    assert_eq!(c.client.relayers(), soroban_sdk::vec![&c.env, r2]);
+}
+
+#[test]
+fn add_relayer_rejects_a_listed_address_and_a_full_set() {
+    let c = Ctx::new();
+    assert_eq!(
+        c.client
+            .try_add_relayer(&c.admin, &c.relayer)
+            .unwrap_err()
+            .unwrap(),
+        Error::RelayerAlreadyListed
+    );
+    let r2 = Address::generate(&c.env);
+    c.client.add_relayer(&c.admin, &r2);
+    assert_eq!(
+        c.client
+            .try_add_relayer(&c.admin, &r2)
+            .unwrap_err()
+            .unwrap(),
+        Error::RelayerAlreadyListed
+    );
+    while c.client.relayers().len() < crate::MAX_RELAYERS {
+        c.client.add_relayer(&c.admin, &Address::generate(&c.env));
+    }
+    assert_eq!(
+        c.client
+            .try_add_relayer(&c.admin, &Address::generate(&c.env))
+            .unwrap_err()
+            .unwrap(),
+        Error::TooManyRelayers
+    );
+    assert_eq!(c.client.relayers().len(), crate::MAX_RELAYERS);
+}
+
+#[test]
+fn remove_relayer_rejects_unknown_and_last_relayer() {
+    let c = Ctx::new();
+    assert_eq!(
+        c.client
+            .try_remove_relayer(&c.admin, &Address::generate(&c.env))
+            .unwrap_err()
+            .unwrap(),
+        Error::RelayerNotListed
+    );
+    assert_eq!(
+        c.client
+            .try_remove_relayer(&c.admin, &c.relayer)
+            .unwrap_err()
+            .unwrap(),
+        Error::LastRelayer
+    );
+    assert_eq!(
+        c.client.relayers(),
+        soroban_sdk::vec![&c.env, c.relayer.clone()]
+    );
+}
+
+#[test]
+fn only_the_admin_manages_relayers() {
+    let c = Ctx::new();
+    let r2 = Address::generate(&c.env);
+    assert_eq!(
+        c.client
+            .try_add_relayer(&c.relayer, &r2)
+            .unwrap_err()
+            .unwrap(),
+        Error::Unauthorized
+    );
+    c.client.add_relayer(&c.admin, &r2);
+    assert_eq!(
+        c.client.try_remove_relayer(&r2, &r2).unwrap_err().unwrap(),
+        Error::Unauthorized
+    );
+    assert_eq!(c.client.relayers().len(), 2);
 }

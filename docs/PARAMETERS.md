@@ -38,6 +38,7 @@ violates the invariant it protects).
 | `lib::MAX_TOP_UPS` | `10` | Bounds the storage and event volume a single bounty can accumulate via repeated top-ups. | No. |
 | `lib::MAX_WINNERS` | `5` | Bounds the loop size (and therefore CPU budget) of `release_split`, `quote_release_split`, and dispute-adjacent split math. | No. |
 | `lib::MAX_BUMP_LIMIT` | `50` | Caps how many bounty ids the permissionless `bump` keeper call can process per invocation, bounding its worst-case CPU cost. | No — enforced at call time (`BatchTooLarge`). |
+| `lib::MAX_RELAYERS` | `5` | Caps the relayer set, `Config.relayer` included (#69): enough for a rotation overlap and a few parallel relayers, while keeping the per-release membership check cheap. | No — enforced at call time (`TooManyRelayers`). |
 | `lib::MAX_RELEASE_BATCH` | `20` | Caps how many bounties one `release_many` call can pay out (#74), bounding relayer batch CPU cost while still cutting transaction fees during busy periods. | No — enforced at call time (`InvalidBatch`). |
 | `storage::DEFAULT_DISPUTE_TIMEOUT_SECS` | `14 * 86_400` (14 days) | Default window before an unresolved dispute can be returned to `Open` via `expire_dispute`, used until an admin calls `set_dispute_timeout`. Long enough for an arbiter to investigate, short enough that a disappeared arbiter cannot freeze a bounty forever. | No. |
 

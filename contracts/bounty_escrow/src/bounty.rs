@@ -105,7 +105,7 @@ pub(crate) fn release_authorized(
     if b.status != Status::Open {
         return Err(Error::InvalidStatus);
     }
-    if authorize_release(&caller, &b, &cfg)? == ReleaseRole::Relayer {
+    if authorize_release(&env, &caller, &b, &cfg)? == ReleaseRole::Relayer {
         charge_relayer(&env, &b.token, b.amount)?;
     }
     check_winner(&env, &cfg, &b.maintainer, &winner)?;
@@ -167,7 +167,7 @@ pub(crate) fn release_split(
     if winners.is_empty() || winners.len() > MAX_WINNERS {
         return Err(Error::InvalidWinners);
     }
-    if authorize_release(&caller, &b, &cfg)? == ReleaseRole::Relayer {
+    if authorize_release(&env, &caller, &b, &cfg)? == ReleaseRole::Relayer {
         charge_relayer(&env, &b.token, b.amount)?;
     }
 

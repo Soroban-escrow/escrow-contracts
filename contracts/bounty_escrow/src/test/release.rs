@@ -33,6 +33,48 @@ fn admin_cannot_release() {
 }
 
 #[test]
+fn any_listed_relayer_can_release_and_a_removed_one_cannot() {
+    // #69: an added relayer releases alongside the primary one; once removed it is rejected.
+    let c = Ctx::new();
+    let first = c.fund(1);
+    let second = c.fund(2);
+    let third = c.fund(3);
+    let r2 = Address::generate(&c.env);
+    c.client.add_relayer(&c.admin, &r2);
+
+    c.client.release(&r2, &first, &c.winner, &1u64);
+    c.client.release(&c.relayer, &second, &c.winner, &2u64);
+    assert_eq!(c.client.get_bounty(&first).status, Status::Released);
+    assert_eq!(c.client.get_bounty(&second).status, Status::Released);
+
+    c.client.remove_relayer(&c.admin, &r2);
+    assert_eq!(
+        c.client
+            .try_release(&r2, &third, &c.winner, &3u64)
+            .unwrap_err()
+            .unwrap(),
+        Error::Unauthorized
+    );
+    assert_eq!(c.client.get_bounty(&third).status, Status::Open);
+}
+
+#[test]
+fn an_added_relayer_still_needs_relayer_opt_in() {
+    let c = Ctx::new();
+    let id = c.fund(1);
+    let r2 = Address::generate(&c.env);
+    c.client.add_relayer(&c.admin, &r2);
+    c.client.disable_relayer(&c.maintainer, &id);
+    assert_eq!(
+        c.client
+            .try_release(&r2, &id, &c.winner, &0u64)
+            .unwrap_err()
+            .unwrap(),
+        Error::RelayerNotAllowed
+    );
+}
+
+#[test]
 fn set_relayer_rotation_moves_release_power() {
     // #83: after `set_relayer`, the old relayer loses all power over bounties
     // funded before the rotation; the new relayer gains it immediately.
@@ -132,13 +174,19 @@ fn release_authorization_returns_each_authorized_role() {
     let id = c.fund_with(1, 100 * UNIT, false);
     let bounty = c.client.get_bounty(&id);
     let config = c.client.get_config();
+    // the relayer set is read from contract storage, so run the checks inside the contract
+    let authorize = |caller: &Address, b: &crate::Bounty| {
+        c.env.as_contract(&c.client.address, || {
+            crate::authorize_release(&c.env, caller, b, &config)
+        })
+    };
 
     assert_eq!(
-        crate::authorize_release(&c.maintainer, &bounty, &config),
+        authorize(&c.maintainer, &bounty),
         Ok(crate::ReleaseRole::Maintainer)
     );
     assert_eq!(
-        crate::authorize_release(&c.relayer, &bounty, &config),
+        authorize(&c.relayer, &bounty),
         Err(Error::RelayerNotAllowed)
     );
 
@@ -147,11 +195,11 @@ fn release_authorization_returns_each_authorized_role() {
         c.client.get_bounty(&id)
     };
     assert_eq!(
-        crate::authorize_release(&c.relayer, &relayer_bounty, &config),
+        authorize(&c.relayer, &relayer_bounty),
         Ok(crate::ReleaseRole::Relayer)
     );
     assert_eq!(
-        crate::authorize_release(&Address::generate(&c.env), &bounty, &config),
+        authorize(&Address::generate(&c.env), &bounty),
         Err(Error::Unauthorized)
     );
 }

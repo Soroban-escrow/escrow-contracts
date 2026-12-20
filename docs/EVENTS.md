@@ -483,11 +483,11 @@ Emitted once when the contract is deployed and initialized via `init`.
 
 Emitted when an admin updates any global contract configuration setting.
 
-- **Fires when:** Admin invokes `set_fee`, `set_relayer`, `set_arbiter`, `set_treasury`, `set_grace`, `set_durations`, `set_admin`, `set_dispute_timeout`, or `set_upgrade_delay`.
+- **Fires when:** Admin invokes `set_fee`, `set_relayer`, `set_arbiter`, `set_treasury`, `set_grace`, `set_durations`, `set_admin`, `set_dispute_timeout`, `set_upgrade_delay`, `add_relayer` or `remove_relayer`.
 - **Topics:**
   - `topics[0]`: `Symbol("bounty")`
   - `topics[1]`: `Symbol("config")`
-  - `topics[2]`: `field: Symbol` (Field name: `fee_bps`, `relayer`, `arbiter`, `treasury`, `grace_secs`, `durations`, `admin`, `dispute_timeout`, `upgrade_delay`)
+  - `topics[2]`: `field: Symbol` (Field name: `fee_bps`, `relayer`, `arbiter`, `treasury`, `grace_secs`, `durations`, `admin`, `dispute_timeout`, `upgrade_delay`, `relay_add`, `relay_rm`). `relay_add` carries the added relayer as `new_value` and `relay_rm` the removed one as `old_value` (#69).
 - **Data fields (`ConfigChanged`):** Empty tuple `()`.
 
 **Example payload:**

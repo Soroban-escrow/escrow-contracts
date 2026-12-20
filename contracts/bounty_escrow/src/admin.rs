@@ -162,7 +162,57 @@ fn set_role(env: Env, admin: Address, next: Address, role: Role) -> Result<(), E
 }
 
 pub(crate) fn set_relayer(env: Env, admin: Address, relayer: Address) -> Result<(), Error> {
-    set_role(env, admin, relayer, Role::Relayer)
+    set_role(env.clone(), admin, relayer.clone(), Role::Relayer)?;
+    // #69: an address promoted to primary is no longer listed twice.
+    let mut extra = storage::get_extra_relayers(&env);
+    if let Some(i) = extra.first_index_of(&relayer) {
+        extra.remove(i);
+        storage::set_extra_relayers(&env, &extra);
+    }
+    Ok(())
+}
+
+pub(crate) fn add_relayer(env: Env, admin: Address, relayer: Address) -> Result<(), Error> {
+    let config = require_admin(&env, &admin)?;
+    let mut extra = storage::get_extra_relayers(&env);
+    if relayer == config.relayer || extra.contains(&relayer) {
+        return Err(Error::RelayerAlreadyListed);
+    }
+    if extra.len().saturating_add(1) >= MAX_RELAYERS {
+        return Err(Error::TooManyRelayers);
+    }
+    extra.push_back(relayer.clone());
+    storage::set_extra_relayers(&env, &extra);
+    events::ConfigChanged {
+        field: symbol_short!("relay_add"),
+        old_value: None,
+        new_value: Some(events::ConfigValue::Role(relayer)),
+    }
+    .publish(&env);
+    Ok(())
+}
+
+pub(crate) fn remove_relayer(env: Env, admin: Address, relayer: Address) -> Result<(), Error> {
+    let mut config = require_admin(&env, &admin)?;
+    let mut extra = storage::get_extra_relayers(&env);
+    if let Some(i) = extra.first_index_of(&relayer) {
+        extra.remove(i);
+    } else if relayer == config.relayer {
+        // the oldest added relayer takes the primary slot; with none, the contract would have no relayer
+        let next = extra.pop_front().ok_or(Error::LastRelayer)?;
+        config.relayer = next;
+        storage::set_config(&env, &config);
+    } else {
+        return Err(Error::RelayerNotListed);
+    }
+    storage::set_extra_relayers(&env, &extra);
+    events::ConfigChanged {
+        field: symbol_short!("relay_rm"),
+        old_value: Some(events::ConfigValue::Role(relayer)),
+        new_value: None,
+    }
+    .publish(&env);
+    Ok(())
 }
 
 pub(crate) fn set_arbiter(env: Env, admin: Address, arbiter: Address) -> Result<(), Error> {
