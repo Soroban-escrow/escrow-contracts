@@ -355,6 +355,8 @@ pub enum DataKey {
     Policy,
     Paused,
     NextId,
+    /// Legacy single-record bounty layout. Read as a fallback and rewritten as
+    /// `BountyTerms` + `BountyState` on the first write (#309).
     Bounty(u64),
     BountyTerms(u64),
     BountyState(u64),

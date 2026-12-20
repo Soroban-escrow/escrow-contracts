@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Fixed
 - **Relayer limit wording (#257):** The relayer cap is a fixed window, not a rolling one. Docs and rustdoc now say so. A relayer can release up to twice the cap across a window boundary.
+- **Legacy bounty storage fallback (#309):** `read_bounty` and `peek_bounty_state` now fall back to the legacy `DataKey::Bounty(id)` single-record layout when `BountyTerms`/`BountyState` are missing. The first write rewrites it into terms plus state and removes the legacy key. No interface change.
 
 ### Added
 - **`InvalidTimeout` (36)** and **`BatchTooLarge` (37)** error variants (#261, #260).
