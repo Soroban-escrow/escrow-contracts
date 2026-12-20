@@ -24,6 +24,25 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  docs:
+    runs-on: ubuntu-latest
+    env:
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup show
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-docs-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: cargo-docs-${{ runner.os }}-
+      - name: build Rust documentation
+        run: cargo doc --workspace --no-deps --locked
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -174,7 +193,7 @@ jobs:
           exit 1
       - name: create and fund local identities
         run: |
-          for role in admin arbiter treasury relayer maintainer contributor; do
+          for role in admin arbiter treasury relayer maintainer contributor deferral; do
             stellar keys generate "se-local-$role"
           done
           for role in admin arbiter treasury relayer maintainer contributor; do

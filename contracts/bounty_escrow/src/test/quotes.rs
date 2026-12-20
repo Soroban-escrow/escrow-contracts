@@ -21,7 +21,7 @@ fn quote_release_matches_real_release_payout() {
         let id = c.fund_with(issue, amount, false);
 
         let (quoted_net, quoted_fee) = c.client.quote_release(&id);
-        let settlement = c.client.release(&c.maintainer, &id, &c.winner);
+        let settlement = c.client.release(&c.maintainer, &id, &c.winner, &0u64);
 
         assert_eq!(quoted_net, settlement.net);
         assert_eq!(quoted_fee, settlement.fee);
@@ -81,7 +81,11 @@ fn token_balance_reports_donated_tokens() {
     let c = Ctx::new();
     let id = c.fund(1011);
     soroban_sdk::token::StellarAssetClient::new(&c.env, &c.token).set_authorized(&c.winner, &false);
-    assert!(c.client.release(&c.maintainer, &id, &c.winner).deferred);
+    assert!(
+        c.client
+            .release(&c.maintainer, &id, &c.winner, &0u64)
+            .deferred
+    );
 
     let (before_balance, before_expected) = c.client.token_balance(&c.token);
     assert_eq!(before_balance, 100 * UNIT);

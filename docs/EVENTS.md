@@ -151,6 +151,7 @@ Emitted when `release` is called to distribute funds to a single PR author.
 | `fee` | `i128` | Platform fee sent to the treasury (`floor(amount * fee_bps / 10000)`) |
 | `caller` | `Address` | Address that executed the call (maintainer or relayer) |
 | `deferred` | `bool` | `true` if token transfer to winner failed (e.g. no trustline) and funds were queued for `claim`; `false` if immediate transfer succeeded |
+| `pr_number` | `u64` | GitHub pull request number that triggered this payout (#70); recorded as given, not validated against GitHub |
 
 **Example payload:**
 ```json
@@ -161,7 +162,8 @@ Emitted when `release` is called to distribute funds to a single PR author.
     "net": "970000000",
     "fee": "30000000",
     "caller": "GREL...RELAYER",
-    "deferred": false
+    "deferred": false,
+    "pr_number": 128
   }
 }
 ```
@@ -673,6 +675,54 @@ Emitted when a contract upgrade is finalized on-chain via `execute_upgrade`.
   "topics": ["bounty", "upgraded"],
   "data": {
     "wasm_hash": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+  }
+}
+```
+
+---
+
+### 21. `relayer_disabled`
+
+Emitted when the maintainer calls `disable_relayer` to revoke relayer-initiated release on a bounty (#73).
+
+- **Fires when:** The maintainer turns off `relayer_allowed` for one of their own bounties. One-way: there is no event or call that turns it back on.
+- **Topics:**
+  - `topics[0]`: `Symbol("bounty")`
+  - `topics[1]`: `Symbol("relayer_disabled")`
+  - `topics[2]`: `id: u64`
+- **Data fields (`RelayerDisabled`):** none beyond the topic `id`.
+
+**Example payload:**
+```json
+{
+  "topics": ["bounty", "relayer_disabled", 42],
+  "data": {}
+}
+```
+
+---
+
+### 22. `cancelled`
+
+Emitted when `cancel_bounty` co-signed by the maintainer and the arbiter cancels an `Open` bounty before its deadline (#71).
+
+- **Fires when:** Both the maintainer and the configured arbiter authorize `cancel_bounty` on a bounty whose deadline has not yet passed.
+- **Topics:**
+  - `topics[0]`: `Symbol("bounty")`
+  - `topics[1]`: `Symbol("cancelled")`
+  - `topics[2]`: `id: u64`
+- **Data fields (`Cancelled`):**
+
+| Field | Type | Description |
+|---|---|---|
+| `amount` | `i128` | Full bounty amount refunded to the maintainer; no fee is deducted |
+
+**Example payload:**
+```json
+{
+  "topics": ["bounty", "cancelled", 42],
+  "data": {
+    "amount": "1000000000"
   }
 }
 ```

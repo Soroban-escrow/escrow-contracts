@@ -51,6 +51,10 @@ use crate::{
 
 pub const BPS_DENOMINATOR: i128 = 10_000;
 pub const MAX_FEE_BPS: u32 = 1_000;
+/// Largest fee change (in basis points) accepted by one `set_fee` call.
+/// A step of 100 bps (1 percentage point) gives maintainers warning before a
+/// large change can reach the 10% ceiling.
+pub const MAX_FEE_STEP_BPS: u32 = 100;
 
 fn mul_div(amount: i128, bps: u32) -> Result<i128, Error> {
     if amount < 0 {
@@ -191,6 +195,23 @@ mod tests {
             prop_assert!(f >= 0);
             prop_assert!(n >= 0);
             prop_assert_eq!(n + f, amount);
+        }
+
+        #[test]
+        fn resolve_parts_conserve_amount(
+            amount in 0i128..=(i128::MAX / BPS_DENOMINATOR),
+            winner_bps in 0u32..=10_000,
+            fee_bps in 0u32..=MAX_FEE_BPS,
+        ) {
+            let winner_portion = portion(amount, winner_bps).unwrap();
+            let fee_amount = fee(winner_portion, fee_bps).unwrap();
+            let winner_net = net(winner_portion, fee_bps).unwrap();
+            let maintainer_amount = amount - winner_portion;
+
+            prop_assert!(winner_net >= 0);
+            prop_assert!(fee_amount >= 0);
+            prop_assert!(maintainer_amount >= 0);
+            prop_assert_eq!(winner_net + fee_amount + maintainer_amount, amount);
         }
 
         #[test]

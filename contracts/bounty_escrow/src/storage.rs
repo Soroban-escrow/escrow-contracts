@@ -147,25 +147,37 @@ fn write_persistent<T: IntoVal<Env, Val>>(env: &Env, key: &DataKey, value: &T) {
     bump_persistent(env, key);
 }
 
-/// Reads a bounty from its terms and state entries. Storage getters return
-/// `Option`; entry points map absence to domain errors.
+/// Reads a bounty from its terms and state entries, falling back to the legacy
+/// single-record layout until it is rewritten. Storage getters return `Option`;
+/// entry points map absence to domain errors.
 fn read_bounty(env: &Env, id: u64, refresh_ttl: bool) -> Option<Bounty> {
-    let terms: BountyTerms = read_persistent(env, &DataKey::BountyTerms(id), refresh_ttl)?;
-    let state: BountyState = read_persistent(env, &DataKey::BountyState(id), refresh_ttl)?;
-    Some(Bounty {
-        id: terms.id,
-        maintainer: terms.maintainer,
-        repo_id: terms.repo_id,
-        issue: terms.issue,
-        token: terms.token,
-        amount: terms.amount,
-        fee_bps: terms.fee_bps,
-        grace_secs: terms.grace_secs,
-        deadline: terms.deadline,
-        relayer_allowed: terms.relayer_allowed,
-        status: state.status,
-        winner: state.winner,
-    })
+    let terms_key = DataKey::BountyTerms(id);
+    let state_key = DataKey::BountyState(id);
+    let terms: Option<BountyTerms> = read_persistent(env, &terms_key, false);
+    let state: Option<BountyState> = read_persistent(env, &state_key, false);
+    if let (Some(terms), Some(state)) = (terms, state) {
+        if refresh_ttl {
+            bump_persistent(env, &terms_key);
+            bump_persistent(env, &state_key);
+        }
+        return Some(Bounty {
+            id: terms.id,
+            maintainer: terms.maintainer,
+            repo_id: terms.repo_id,
+            issue: terms.issue,
+            token: terms.token,
+            amount: terms.amount,
+            fee_bps: terms.fee_bps,
+            grace_secs: terms.grace_secs,
+            deadline: terms.deadline,
+            relayer_allowed: terms.relayer_allowed,
+            status: state.status,
+            winner: state.winner,
+        });
+    }
+    let legacy_key = DataKey::Bounty(id);
+    let legacy: Bounty = read_persistent(env, &legacy_key, refresh_ttl)?;
+    Some(legacy)
 }
 
 pub fn get_bounty(env: &Env, id: u64) -> Option<Bounty> {
@@ -179,23 +191,40 @@ pub fn peek_bounty(env: &Env, id: u64) -> Option<Bounty> {
 
 /// Reads only the mutable bounty state without extending its TTL.
 pub fn peek_bounty_state(env: &Env, id: u64) -> Option<BountyState> {
-    read_persistent(env, &DataKey::BountyState(id), false)
+    let state: Option<BountyState> = read_persistent(env, &DataKey::BountyState(id), false);
+    if let Some(state) = state {
+        return Some(state);
+    }
+    let legacy: Bounty = read_persistent(env, &DataKey::Bounty(id), false)?;
+    Some(BountyState {
+        status: legacy.status,
+        winner: legacy.winner,
+    })
 }
 
 /// Extends both entries of a bounty using the normal TTL policy.
 pub fn bump_bounty(env: &Env, id: u64) {
+    let legacy_key = DataKey::Bounty(id);
+    if env.storage().persistent().has(&legacy_key) {
+        bump_persistent(env, &legacy_key);
+        return;
+    }
     bump_persistent(env, &DataKey::BountyTerms(id));
     bump_persistent(env, &DataKey::BountyState(id));
 }
 
 /// Extends both entries of a bounty to the maximum TTL.
 pub fn bump_bounty_max(env: &Env, id: u64) {
+    let legacy_key = DataKey::Bounty(id);
+    if env.storage().persistent().has(&legacy_key) {
+        bump_persistent_max(env, &legacy_key);
+        return;
+    }
     bump_persistent_max(env, &DataKey::BountyTerms(id));
     bump_persistent_max(env, &DataKey::BountyState(id));
 }
 
-/// Writes both terms and state. Use when terms change (funding, deadline, amount).
-pub fn set_bounty(env: &Env, b: &Bounty) {
+fn write_bounty_terms(env: &Env, b: &Bounty) {
     write_persistent(
         env,
         &DataKey::BountyTerms(b.id),
@@ -212,11 +241,9 @@ pub fn set_bounty(env: &Env, b: &Bounty) {
             relayer_allowed: b.relayer_allowed,
         },
     );
-    set_bounty_state(env, b);
 }
 
-/// Writes only status and winner, for transitions that leave the terms unchanged.
-pub fn set_bounty_state(env: &Env, b: &Bounty) {
+fn write_bounty_state(env: &Env, b: &Bounty) {
     write_persistent(
         env,
         &DataKey::BountyState(b.id),
@@ -225,6 +252,31 @@ pub fn set_bounty_state(env: &Env, b: &Bounty) {
             winner: b.winner.clone(),
         },
     );
+}
+
+fn remove_legacy_bounty(env: &Env, id: u64) {
+    let legacy_key = DataKey::Bounty(id);
+    if env.storage().persistent().has(&legacy_key) {
+        env.storage().persistent().remove(&legacy_key);
+    }
+}
+
+/// Writes both terms and state. Use when terms change (funding, deadline, amount).
+pub fn set_bounty(env: &Env, b: &Bounty) {
+    write_bounty_terms(env, b);
+    write_bounty_state(env, b);
+    remove_legacy_bounty(env, b.id);
+}
+
+/// Writes only status and winner, for transitions that leave the terms unchanged.
+/// A legacy single-entry bounty is promoted to the split layout on this first write.
+pub fn set_bounty_state(env: &Env, b: &Bounty) {
+    let legacy_key = DataKey::Bounty(b.id);
+    if env.storage().persistent().has(&legacy_key) {
+        write_bounty_terms(env, b);
+    }
+    write_bounty_state(env, b);
+    remove_legacy_bounty(env, b.id);
 }
 
 pub fn get_bounty_by_issue(env: &Env, repo_id: u64, issue: u64) -> Option<Bounty> {

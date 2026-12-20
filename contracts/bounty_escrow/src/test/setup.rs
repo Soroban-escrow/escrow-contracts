@@ -40,7 +40,7 @@ impl CtxBuilder {
 
     pub fn build<'a>(self) -> Ctx<'a> {
         let c = Ctx::new();
-        c.client.set_fee(&c.admin, &self.fee_bps);
+        c.raise_fee(self.fee_bps);
         for token in [&c.token, &c.token2] {
             c.client
                 .set_token(&c.admin, token, &self.min_amount, &self.max_amount, &None);
@@ -140,6 +140,21 @@ impl<'a> Ctx<'a> {
             deadline: self.now() + 7 * DAY,
             relayer_allowed: relayer,
         })
+    }
+
+    /// Moves `fee_bps` to `target` in legal `MAX_FEE_STEP_BPS` steps (#76).
+    pub fn raise_fee(&self, target: u32) {
+        let step = crate::fees::MAX_FEE_STEP_BPS;
+        let mut current = self.client.get_config().fee_bps;
+        while current != target {
+            let next = if target > current {
+                current.saturating_add(step).min(target)
+            } else {
+                current.saturating_sub(step).max(target)
+            };
+            self.client.set_fee(&self.admin, &next);
+            current = next;
+        }
     }
 
     /// A second maintainer, independent of `Ctx::maintainer` and funded on

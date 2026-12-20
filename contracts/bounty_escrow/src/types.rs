@@ -19,13 +19,16 @@ pub enum Status {
     Disputed,
     /// Split between winner and maintainer by the arbiter (terminal).
     Resolved,
+    /// Co-signed by maintainer and arbiter via `cancel_bounty` (#71). Appended rather than
+    /// inserted so existing encoded `Status` values on-chain keep decoding to the same variant.
+    Cancelled,
 }
 
 impl Status {
     /// Returns whether the bounty has reached a final lifecycle state.
     pub const fn is_terminal(&self) -> bool {
         match self {
-            Self::Released | Self::Refunded | Self::Resolved => true,
+            Self::Released | Self::Refunded | Self::Resolved | Self::Cancelled => true,
             Self::Open | Self::Disputed => false,
         }
     }
@@ -251,34 +254,6 @@ pub struct FundBountyParams {
     pub relayer_allowed: bool,
 }
 
-/// Stored administrative and operational role addresses.
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RolesConfig {
-    /// Admin account address.
-    pub admin: Address,
-    /// Relayer account address.
-    pub relayer: Address,
-    /// Arbiter account address.
-    pub arbiter: Address,
-    /// Treasury account address receiving withdrawn fees.
-    pub treasury: Address,
-}
-
-/// Stored default fee and duration policy applied to newly funded bounties.
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PolicyConfig {
-    /// Default platform fee rate in basis points (1/10_000; fee rounded down via floor).
-    pub fee_bps: u32,
-    /// Default post-deadline grace period before refund eligibility, in seconds.
-    pub grace_secs: u64,
-    /// Shortest allowed bounty duration from funding time to deadline, in seconds.
-    pub min_duration_secs: u64,
-    /// Longest allowed bounty duration from funding time to deadline, in seconds.
-    pub max_duration_secs: u64,
-}
-
 /// Per-token accounting.
 ///
 /// Books invariant: `funded == released_net + fees + refunded + held`.
@@ -415,7 +390,15 @@ pub struct ReleaseSettlement {
     pub deferred: bool,
 }
 
-/// Settlement breakdown returned by `refund`.
+/// One leg of a batched relayer payout accepted by `release_many` (#74).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReleaseBatchItem {
+    pub bounty_id: u64,
+    pub winner: Address,
+    pub pr_number: u64,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RefundSettlement {
@@ -451,7 +434,8 @@ pub struct ResolveSettlement {
 pub enum DataKey {
     /// Legacy combined `Config` record in instance storage.
     Config,
-    /// Split `RolesConfig` record in instance storage.
+    // Reserved legacy keys; never written by this version. Kept only so removing
+    // them does not shift the positional encoding of every later variant (#310).
     Roles,
     /// Split `PolicyConfig` record in instance storage.
     Policy,
@@ -459,7 +443,8 @@ pub enum DataKey {
     Paused,
     /// Monotonic counter for the next bounty ID in instance storage.
     NextId,
-    /// Legacy combined `Bounty` record keyed by bounty ID.
+    /// Legacy single-record bounty layout. Read as a fallback and rewritten as
+    /// `BountyTerms` + `BountyState` on the first write (#309).
     Bounty(u64),
     /// Immutable `BountyTerms` record keyed by bounty ID.
     BountyTerms(u64),
