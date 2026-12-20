@@ -277,7 +277,7 @@ fn totals_overflow_on_second_fund_moves_no_tokens() {
     StellarAssetClient::new(&c.env, &c.token).mint(&c.maintainer, &(i128::MAX - existing));
 
     let first = i128::MAX - 10 * UNIT;
-    c.fund_with(1, first, true);
+    let first_id = c.fund_with(1, first, true);
 
     let maintainer_before = c.bal(&c.token, &c.maintainer);
     let contract_before = c.contract_bal(&c.token);
@@ -297,7 +297,81 @@ fn totals_overflow_on_second_fund_moves_no_tokens() {
     assert_eq!(c.bal(&c.token, &c.maintainer), maintainer_before);
     assert_eq!(c.contract_bal(&c.token), contract_before);
     assert_eq!(c.client.get_totals(&c.token), totals_before);
+    assert_eq!(c.client.bounty_count(), 1);
+    assert_eq!(c.client.active_bounty(&REPO, &1), Some(first_id));
     assert_eq!(c.client.active_bounty(&REPO, &2), None);
+    c.assert_invariant(&c.token);
+
+    // The failed funding rolled back the id counter, so the next id is still 2.
+    let next_id = c.fund_with(2, UNIT, true);
+    assert_eq!(next_id, first_id + 1);
+    assert_eq!(c.client.bounty_count(), 2);
+    assert_eq!(c.client.active_bounty(&REPO, &2), Some(next_id));
+    c.assert_invariant(&c.token);
+}
+
+#[test]
+fn failed_funding_leaves_bounty_count_and_active_lock_unchanged() {
+    let c = Ctx::new();
+    let first = c.fund(1);
+    assert_eq!(c.client.bounty_count(), 1);
+    assert_eq!(c.client.active_bounty(&REPO, &1), Some(first));
+
+    let deadline = c.now() + 2 * DAY;
+
+    // Paused: rejected before creating an id or installing the issue lock.
+    c.client.pause(&c.admin);
+    let paused = c.client.try_fund_bounty(&crate::FundBountyParams {
+        maintainer: c.maintainer.clone(),
+        repo_id: REPO,
+        issue: 2,
+        token: c.token.clone(),
+        amount: UNIT,
+        deadline,
+        relayer_allowed: true,
+    });
+    assert_eq!(paused.unwrap_err().unwrap(), Error::Paused);
+    assert_eq!(c.client.bounty_count(), 1);
+    assert_eq!(c.client.active_bounty(&REPO, &2), None);
+    assert_eq!(c.client.active_bounty(&REPO, &1), Some(first));
+    c.client.unpause(&c.admin);
+
+    // Below minimum: rejected without consuming an id or locking the issue.
+    let too_small = c.client.try_fund_bounty(&crate::FundBountyParams {
+        maintainer: c.maintainer.clone(),
+        repo_id: REPO,
+        issue: 2,
+        token: c.token.clone(),
+        amount: UNIT - 1,
+        deadline,
+        relayer_allowed: true,
+    });
+    assert_eq!(too_small.unwrap_err().unwrap(), Error::AmountTooSmall);
+    assert_eq!(c.client.bounty_count(), 1);
+    assert_eq!(c.client.active_bounty(&REPO, &2), None);
+    assert_eq!(c.client.active_bounty(&REPO, &1), Some(first));
+
+    // Locked issue: the existing bounty and its lock stay untouched.
+    let locked = c.client.try_fund_bounty(&crate::FundBountyParams {
+        maintainer: c.maintainer.clone(),
+        repo_id: REPO,
+        issue: 1,
+        token: c.token.clone(),
+        amount: 100 * UNIT,
+        deadline,
+        relayer_allowed: true,
+    });
+    assert_eq!(locked.unwrap_err().unwrap(), Error::IssueAlreadyFunded);
+    assert_eq!(c.client.bounty_count(), 1);
+    assert_eq!(c.client.active_bounty(&REPO, &2), None);
+    assert_eq!(c.client.active_bounty(&REPO, &1), Some(first));
+
+    // The next successful funding gets the next id.
+    let next = c.fund(2);
+    assert_eq!(next, first + 1);
+    assert_eq!(c.client.bounty_count(), 2);
+    assert_eq!(c.client.active_bounty(&REPO, &2), Some(next));
+    assert_eq!(c.client.active_bounty(&REPO, &1), Some(first));
     c.assert_invariant(&c.token);
 }
 
