@@ -295,4 +295,32 @@ pub enum Error {
     /// Entry points: `release_many`
     /// Recovery: Pass between 1 and 20 releases per batch and submit the rest in a new call.
     InvalidBatch = 41,
+
+    /// `add_relayer` was called with an address that is already an authorized relayer.
+    ///
+    /// Code: 42
+    /// Entry points: `add_relayer`
+    /// Recovery: Show the current list from `relayers`; the address can already release.
+    RelayerAlreadyListed = 42,
+
+    /// `add_relayer` would grow the relayer set beyond `MAX_RELAYERS`.
+    ///
+    /// Code: 43
+    /// Entry points: `add_relayer`
+    /// Recovery: Remove a retired relayer with `remove_relayer` first, then add the new one.
+    TooManyRelayers = 43,
+
+    /// `remove_relayer` was called with an address that is not an authorized relayer.
+    ///
+    /// Code: 44
+    /// Entry points: `remove_relayer`
+    /// Recovery: Refresh the list from `relayers` and pick an address that is on it.
+    RelayerNotListed = 44,
+
+    /// `remove_relayer` was asked to remove the only relayer; the contract always keeps at least one.
+    ///
+    /// Code: 45
+    /// Entry points: `remove_relayer`
+    /// Recovery: Add the replacement with `add_relayer` first, or use `set_relayer` to swap it in place.
+    LastRelayer = 45,
 }

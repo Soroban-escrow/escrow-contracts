@@ -48,6 +48,10 @@ fn error_codes_are_pinned() {
     assert_eq!(Error::CancelWindowClosed as u32, 39);
     assert_eq!(Error::RelayerAlreadyDisabled as u32, 40);
     assert_eq!(Error::InvalidBatch as u32, 41);
+    assert_eq!(Error::RelayerAlreadyListed as u32, 42);
+    assert_eq!(Error::TooManyRelayers as u32, 43);
+    assert_eq!(Error::RelayerNotListed as u32, 44);
+    assert_eq!(Error::LastRelayer as u32, 45);
 }
 
 enum ErrorReachability {
@@ -270,6 +274,26 @@ const fn reachability(err: Error) -> ErrorReachability {
             test_fn: "release_many_rejects_empty_batch",
             variant: "InvalidBatch",
         },
+        Error::RelayerAlreadyListed => ErrorReachability::Tested {
+            file: "admin.rs",
+            test_fn: "add_relayer_rejects_a_listed_address_and_a_full_set",
+            variant: "RelayerAlreadyListed",
+        },
+        Error::TooManyRelayers => ErrorReachability::Tested {
+            file: "admin.rs",
+            test_fn: "add_relayer_rejects_a_listed_address_and_a_full_set",
+            variant: "TooManyRelayers",
+        },
+        Error::RelayerNotListed => ErrorReachability::Tested {
+            file: "admin.rs",
+            test_fn: "remove_relayer_rejects_unknown_and_last_relayer",
+            variant: "RelayerNotListed",
+        },
+        Error::LastRelayer => ErrorReachability::Tested {
+            file: "admin.rs",
+            test_fn: "remove_relayer_rejects_unknown_and_last_relayer",
+            variant: "LastRelayer",
+        },
     }
 }
 
@@ -314,6 +338,11 @@ const ALL_ERRORS: &[Error] = &[
     Error::BatchTooLarge,
     Error::CancelWindowClosed,
     Error::RelayerAlreadyDisabled,
+    Error::InvalidBatch,
+    Error::RelayerAlreadyListed,
+    Error::TooManyRelayers,
+    Error::RelayerNotListed,
+    Error::LastRelayer,
 ];
 
 #[test]

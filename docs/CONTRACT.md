@@ -40,7 +40,7 @@ sequenceDiagram
         M->>E: release(caller = M, id, winner, pr_number)
     else Relayer calls release, only if the bounty set relayer_allowed
         R->>E: release(caller = R, id, winner, pr_number)
-        Note over E: caller must equal config relayer<br/>charge_relayer(token, amount) against the fixed-window per-token cap
+        Note over E: caller must be a listed relayer (config relayer or one added with add_relayer)<br/>charge_relayer(token, amount) against the fixed-window per-token cap
     end
     Note over E: caller signs, status must be Open<br/>winner is neither the maintainer nor the contract<br/>fee = floor(amount × fee_bps ÷ 10_000), net = amount − fee<br/>state = Released
     E->>T: try_transfer(from = Escrow, to = Winner, net)
@@ -190,6 +190,9 @@ must authorise the exact handoff.
 | `pause`, `unpause` | admin | blocks `fund_bounty` only |
 | `set_dispute_timeout(admin, secs)`, `get_dispute_timeout()` | admin / none | configure and inspect dispute expiry timeout window |
 | `set_relayer_limit(admin, token, window_secs, cap)` | admin | configure per-token fixed-window rate limits on relayer releases |
+| `add_relayer(admin, relayer)` | admin | authorize one more relayer (#69). Any listed relayer may call `release`, `release_split` and `release_many` on opted-in bounties; all of them share the per-token relayer limit. The set holds at most `MAX_RELAYERS` (5) addresses, `Config.relayer` included. Returns `RelayerAlreadyListed` or `TooManyRelayers`. Emits `config` with field `relay_add`. |
+| `remove_relayer(admin, relayer)` | admin | revoke a relayer (#69); removing `Config.relayer` promotes the oldest added relayer in its place. Returns `RelayerNotListed`, or `LastRelayer` for the only relayer. Emits `config` with field `relay_rm`. |
+| `relayers()` | none | read only: every authorized relayer, `Config.relayer` first, or `NotInitialized`. |
 | `remove_relayer_limit(admin, token)` | admin | delete a token's relayer limit and its usage window; returns `RelayerLimitNotSet` if the token has no limit. Emits `config` with field `rlimit`. |
 | `get_relayer_limit(token) -> Option<RelayerLimit>` | none | read-only, non-bumping configured per-token window and cap |
 | `relayer_remaining(token) -> Option<RelayerQuota>` | none | read-only, non-bumping current usage, remaining cap, and reset timestamp; expired windows report zero usage (#277) |
@@ -204,7 +207,7 @@ must authorise the exact handoff.
 | `upgrade(admin, wasm_hash)` | admin | immediate, untimelocked Wasm upgrade; prefer the timelocked proposal flow for operational safety |
 
 ## Errors
-AlreadyInitialized=1 NotInitialized=2 Unauthorized=3 Paused=4 TokenNotAllowed=5 AmountTooSmall=6 AmountTooLarge=7 InvalidDeadline=8 IssueAlreadyFunded=9 BountyNotFound=10 InvalidStatus=11 DeadlineNotReached=12 SelfPayout=13 InvalidSplit=14 InvalidFee=15 Overflow=16 RelayerNotAllowed=17 TopUpLimitReached=18 DisputeNotExpired=19 DisputeAlreadyUsed=20 NothingToClaim=21 AlreadyClaimed=22 ConflictOfInterest=23 RelayerLimitExceeded=24 InvalidWinners=25 UpgradeNotReady=26 NoPendingUpgrade=27 UpgradeDelayCannotDecrease=28 InvalidKey=29 ContractAddressRejected=30 InvalidLimits=31 UpgradeExpired=32 UpgradeAlreadyPending=33 RefundWindowOpen=34 RelayerLimitNotSet=35 NoFeesToWithdraw=36 InvalidTimeout=37 BatchTooLarge=38 CancelWindowClosed=39 RelayerAlreadyDisabled=40 InvalidBatch=41
+AlreadyInitialized=1 NotInitialized=2 Unauthorized=3 Paused=4 TokenNotAllowed=5 AmountTooSmall=6 AmountTooLarge=7 InvalidDeadline=8 IssueAlreadyFunded=9 BountyNotFound=10 InvalidStatus=11 DeadlineNotReached=12 SelfPayout=13 InvalidSplit=14 InvalidFee=15 Overflow=16 RelayerNotAllowed=17 TopUpLimitReached=18 DisputeNotExpired=19 DisputeAlreadyUsed=20 NothingToClaim=21 AlreadyClaimed=22 ConflictOfInterest=23 RelayerLimitExceeded=24 InvalidWinners=25 UpgradeNotReady=26 NoPendingUpgrade=27 UpgradeDelayCannotDecrease=28 InvalidKey=29 ContractAddressRejected=30 InvalidLimits=31 UpgradeExpired=32 UpgradeAlreadyPending=33 RefundWindowOpen=34 RelayerLimitNotSet=35 NoFeesToWithdraw=36 InvalidTimeout=37 BatchTooLarge=38 CancelWindowClosed=39 RelayerAlreadyDisabled=40 InvalidBatch=41 RelayerAlreadyListed=42 TooManyRelayers=43 RelayerNotListed=44 LastRelayer=45
 
 ### Error codes & client recovery actions
 
@@ -251,6 +254,10 @@ AlreadyInitialized=1 NotInitialized=2 Unauthorized=3 Paused=4 TokenNotAllowed=5 
 | 39 | `CancelWindowClosed` | `cancel_bounty` was called at or after the bounty's deadline. | `cancel_bounty` | Hide the cancel action once the deadline has passed; point to `refund` (after the grace period) or dispute resolution instead. |
 | 40 | `RelayerAlreadyDisabled` | `disable_relayer` was called on a bounty that already has `relayer_allowed == false`. | `disable_relayer` | Disable the action; relayer release is already off for this bounty. |
 | 41 | `InvalidBatch` | `release_many` was called with an empty list or more entries than `MAX_RELEASE_BATCH` (20). | `release_many` | Pass between 1 and 20 releases per call and submit the remaining bounties in another batch. |
+| 42 | `RelayerAlreadyListed` | `add_relayer` was called with an address that is already an authorized relayer. | `add_relayer` | Show the current list from `relayers`; the address can already release. |
+| 43 | `TooManyRelayers` | `add_relayer` would grow the relayer set beyond `MAX_RELAYERS` (5). | `add_relayer` | Remove a retired relayer with `remove_relayer` first, then add the new one. |
+| 44 | `RelayerNotListed` | `remove_relayer` was called with an address that is not an authorized relayer. | `remove_relayer` | Refresh the list from `relayers` and pick an address that is on it. |
+| 45 | `LastRelayer` | `remove_relayer` was asked to remove the only relayer; the contract always keeps at least one. | `remove_relayer` | Add the replacement with `add_relayer` first, or use `set_relayer` to swap it in place. |
 
 ## Events
 Topics `("bounty", <name>, id)`: `funded`, `released` (`deferred`, `pr_number`), `released_split`, `refunded`, `disputed`, `resolved` (`winner_deferred`), `evidence` (`evidence_hash`), `deadline_extended`, `topped_up`, `dispute_expired`, `claimed`, `config`, `token_set`, `token_removed`, `paused`, `unpaused`, `guardian_set`, `maintainer_deferred`, `upgrade_proposed`, `upgrade_cancelled`, `upgraded`, `initialized`, `fees_withdrawn`, `relayer_disabled`, `cancelled`. Data carries every field the indexer needs. See [docs/EVENTS.md](EVENTS.md) for full topic layouts, field types, and example JSON payloads for each event.
@@ -344,6 +351,7 @@ Ledgers close about every 5 s (17,280 per day). `storage.rs` sets `TTL_THRESHOLD
 | `ClaimableTotal(token)` | persistent | `set_claimable_total` in `defer`/`undefer`; `get_claimable_total` on deferrals and claims; `bump` when an unclaimed single `Claim(id)` exists | Deferred credit sum resets to 0; `token_balance` expected balance and `claimable_total` become wrong while the per-claim records may still exist. |
 | `RelayerLimit(token)` | instance (legacy persistent fallback) | `set_relayer_limit`; `get_relayer_limit` refreshes a legacy persistent entry; removed by `remove_relayer_limit` | Relayer cap disappears and relayer releases become uncapped until the limit is set again. |
 | `RelayerUsage(token)` | persistent | `set_relayer_usage` and `get_relayer_usage` during relayer releases; removed with the limit | Usage resets, starting a fresh rolling window sooner. |
+| `Relayers` | instance | `add_relayer`/`remove_relayer`/`set_relayer` write it; every relayer release reads it (#69); removed when empty | Added relayers lose release power; `Config.relayer` keeps working. |
 | `UpgradeDelay` | instance | `set_upgrade_delay`; instance refresh | Falls back to the derived `max_duration + grace` window if absent. |
 | `PendingUpgrade` | instance | `set_pending_upgrade`; removed by `clear_pending_upgrade` | Pending proposal is lost; `execute_upgrade`/`cancel_upgrade` return `NoPendingUpgrade` and the upgrade must be re-proposed. |
 
