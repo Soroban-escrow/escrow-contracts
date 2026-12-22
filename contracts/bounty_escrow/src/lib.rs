@@ -1003,7 +1003,7 @@ impl BountyEscrow {
 
     /// Pauses new bounty funding and top-ups; releases, refunds, and dispute resolutions remain active.
     ///
-    /// Callable by the admin or the configured guardian (#266). Only the admin can unpause.
+    /// Callable by the admin or the configured guardian. Only the admin can unpause.
     ///
     /// Idempotent: calling `pause` while already paused succeeds and emits `Paused`.
     ///
@@ -1020,7 +1020,7 @@ impl BountyEscrow {
         admin::pause(env, admin)
     }
 
-    /// Sets or clears the optional guardian (#266). The guardian may call `pause` only.
+    /// Sets or clears the optional guardian. The guardian may call `pause` only.
     ///
     /// # Caller
     /// Requires authorization from `admin`.
@@ -1361,7 +1361,7 @@ fn settle(
     if winner_bps > 10_000 {
         return Err(Error::InvalidSplit);
     }
-    // #271: a winner with a zero share is contradictory; reject it instead of ignoring the winner.
+    // a winner with a zero share is contradictory; reject it instead of ignoring the winner.
     if winner.is_some() && winner_bps == 0 {
         return Err(Error::InvalidSplit);
     }

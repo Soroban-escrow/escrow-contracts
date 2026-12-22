@@ -205,7 +205,7 @@ fn bounty_status_view_reads_state_without_bumping_ttl() {
     );
 }
 
-/// #293: a mixed list of open, terminal, unknown and duplicate ids succeeds;
+/// a mixed list of open, terminal, unknown and duplicate ids succeeds;
 /// only open bounties are extended and terminal ones keep their TTL.
 #[test]
 fn bump_mixed_list_extends_only_open_bounties() {

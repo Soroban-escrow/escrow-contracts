@@ -110,7 +110,7 @@ pub enum ConfigValue {
     Role(Address),
 }
 
-/// #266: emitted by `set_guardian`. `guardian` is `None` when the guardian is cleared.
+/// emitted by `set_guardian`. `guardian` is `None` when the guardian is cleared.
 #[contractevent(topics = ["bounty", "guardian_set"])]
 pub struct GuardianSet {
     pub guardian: Option<Address>,

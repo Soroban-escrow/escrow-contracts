@@ -424,7 +424,7 @@ fn resolve_with_evidence_still_rejects_the_arbiter_as_winner() {
     assert_eq!(r.unwrap_err().unwrap(), Error::ConflictOfInterest);
 }
 
-// ── Fee extremes and remove_token during a dispute (#107, #108) ──────────────
+// ── Fee extremes and remove_token during a dispute ──────────────
 
 #[test]
 fn resolve_at_max_fee_with_even_split_is_exact() {
@@ -657,7 +657,7 @@ fn set_dispute_timeout_moves_expiry_of_open_disputes() {
     assert_eq!(c.client.get_bounty(&lengthened).status, Status::Open);
 }
 
-// ── expire_dispute boundary (#290) ───────────────────────────────────────────
+// ── expire_dispute boundary ───────────────────────────────────────────
 
 /// Opens a dispute and checks that `expire_dispute` fails one second before
 /// `opened_at + timeout` and succeeds at exactly that second.

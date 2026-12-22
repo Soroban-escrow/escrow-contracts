@@ -401,7 +401,7 @@ fn top_up_rejected_after_refund_window_opens() {
     assert_eq!(r.unwrap_err().unwrap(), Error::RefundWindowOpen);
 }
 
-// ── top_up flows into every settlement path (#296) ──────────────────────────
+// ── top_up flows into every settlement path ──────────────────────────
 
 #[test]
 fn top_up_then_release_takes_fee_on_total() {
@@ -449,7 +449,7 @@ fn top_up_then_resolve_half_splits_total() {
     c.assert_invariant(&c.token);
 }
 
-// ── top_up against current token settings (#297) ─────────────────────────────
+// ── top_up against current token settings ─────────────────────────────
 
 /// Releases the 100-unit bounty `id` and checks the payout: 3% fee, 97 net.
 fn assert_releases_original_amount(c: &Ctx, id: u64) {
@@ -482,7 +482,7 @@ fn top_up_with_removed_token_rejected_and_release_works() {
     assert_releases_original_amount(&c, id);
 }
 
-// ── extend_deadline upper bound (#294) ───────────────────────────────────────
+// ── extend_deadline upper bound ───────────────────────────────────────
 
 #[test]
 fn extend_deadline_upper_bound_is_inclusive() {
@@ -518,7 +518,7 @@ fn extend_deadline_to_current_deadline_rejected() {
     assert_eq!(c.client.get_bounty(&id).deadline, deadline + 1);
 }
 
-// ── Deadline window property test (#106) ─────────────────────────────────────
+// ── Deadline window property test ─────────────────────────────────────
 
 mod deadline_window {
     use proptest::prelude::*;

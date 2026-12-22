@@ -230,7 +230,7 @@ pub(crate) fn refund(
     if b.status != Status::Open {
         return Err(Error::InvalidStatus);
     }
-    // #163: use the grace snapshotted at funding time, not the live config value.
+    // use the grace snapshotted at funding time, not the live config value.
     let opens = b
         .deadline
         .checked_add(b.grace_secs)
@@ -258,7 +258,7 @@ pub(crate) fn refund(
 
 pub(crate) fn refundable_at(env: Env, bounty_id: u64) -> Result<u64, Error> {
     let bounty = storage::get_bounty(&env, bounty_id).ok_or(Error::BountyNotFound)?;
-    // #163: use the grace snapshotted at funding time.
+    // use the grace snapshotted at funding time.
     bounty
         .deadline
         .checked_add(bounty.grace_secs)
@@ -442,7 +442,7 @@ pub(crate) fn top_up(
     if b.status != Status::Open {
         return Err(Error::InvalidStatus);
     }
-    // #270: top-ups close at the same point refund() opens: deadline plus the snapshotted grace.
+    // top-ups close at the same point refund() opens: deadline plus the snapshotted grace.
     let closes = b
         .deadline
         .checked_add(b.grace_secs)
@@ -800,12 +800,12 @@ pub(crate) fn bump(env: Env, bounty_ids: Vec<u64>) -> Result<(), Error> {
                 if env.storage().persistent().has(&totals_key) {
                     storage::bump_persistent_max(&env, &totals_key);
                 }
-                // Top-up count: without it a long-idle bounty resets to zero top-ups (#255).
+                // Top-up count: without it a long-idle bounty resets to zero top-ups.
                 let top_ups_key = DataKey::TopUps(id);
                 if env.storage().persistent().has(&top_ups_key) {
                     storage::bump_persistent_max(&env, &top_ups_key);
                 }
-                // A disputed bounty needs its dispute record alive so expire_dispute can run (#254).
+                // A disputed bounty needs its dispute record alive so expire_dispute can run.
                 let dispute_key = DataKey::Dispute(id);
                 if b.status == Status::Disputed && env.storage().persistent().has(&dispute_key) {
                     storage::bump_persistent_max(&env, &dispute_key);

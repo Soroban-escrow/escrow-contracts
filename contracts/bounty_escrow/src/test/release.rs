@@ -441,7 +441,7 @@ fn relayer_limit_caps_and_rolls_over_but_maintainer_bypasses() {
     c.client.release(&c.relayer, &third, &c.winner, &0u64);
 }
 
-// ── Cross-maintainer isolation (#100) ────────────────────────────────────────
+// ── Cross-maintainer isolation ────────────────────────────────────────
 
 #[test]
 fn maintainer_b_cannot_release_or_dispute_maintainer_as_bounty() {
@@ -463,9 +463,9 @@ fn maintainer_b_cannot_release_or_dispute_maintainer_as_bounty() {
     assert_eq!(c.bal(&c.token, &c.winner), 97 * UNIT);
 }
 
-// ── Fee extremes end to end (#107) ───────────────────────────────────────────
+// ── Fee extremes end to end ───────────────────────────────────────────
 
-// ── Relayer configured as its own bounty's maintainer (#101) ────────────────
+// ── Relayer configured as its own bounty's maintainer ────────────────
 
 #[test]
 fn relayer_release_as_its_own_bounty_maintainer_takes_maintainer_path() {
@@ -619,7 +619,7 @@ fn deferred_claim_requires_winner_auth_without_mocked_auth() {
     assert_eq!(c.bal(&c.token, &c.winner), 0);
 }
 
-// ── Relayer limit coverage (#298, #299, #300, #301) ─────────────────────────
+// ── Relayer limit coverage ─────────────────────────
 
 fn fund_token2(c: &Ctx, issue: u64) -> u64 {
     c.client.fund_bounty(&crate::FundBountyParams {

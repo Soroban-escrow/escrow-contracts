@@ -271,7 +271,7 @@ pub(crate) fn set_admin(env: Env, admin: Address, new_admin: Address) -> Result<
     Ok(())
 }
 
-/// #266: admin-only. Sets or clears the optional fast-pause guardian.
+/// admin-only. Sets or clears the optional fast-pause guardian.
 pub(crate) fn set_guardian(
     env: Env,
     admin: Address,
@@ -284,7 +284,7 @@ pub(crate) fn set_guardian(
     Ok(())
 }
 
-/// #266: the admin or the guardian may pause. Only the admin may unpause (see `unpause`).
+/// the admin or the guardian may pause. Only the admin may unpause (see `unpause`).
 pub(crate) fn pause(env: Env, admin: Address) -> Result<(), Error> {
     let mut c = storage::get_config(&env)?;
     if admin == c.admin || c.guardian.as_ref() == Some(&admin) {
@@ -363,7 +363,7 @@ pub(crate) fn propose_upgrade(
     wasm_hash: BytesN<32>,
 ) -> Result<(), Error> {
     let cfg = require_admin(&env, &admin)?;
-    // #263: a second proposal would silently replace the first and restart its timelock.
+    // a second proposal would silently replace the first and restart its timelock.
     if storage::pending_upgrade(&env).is_some() {
         return Err(Error::UpgradeAlreadyPending);
     }
