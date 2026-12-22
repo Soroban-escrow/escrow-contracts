@@ -38,7 +38,20 @@ fn error_codes_are_pinned() {
     assert_eq!(Error::InvalidKey as u32, 29);
     assert_eq!(Error::ContractAddressRejected as u32, 30);
     assert_eq!(Error::InvalidLimits as u32, 31);
+    assert_eq!(Error::UpgradeExpired as u32, 32);
+    assert_eq!(Error::UpgradeAlreadyPending as u32, 33);
+    assert_eq!(Error::RefundWindowOpen as u32, 34);
+    assert_eq!(Error::RelayerLimitNotSet as u32, 35);
     assert_eq!(Error::NoFeesToWithdraw as u32, 36);
+    assert_eq!(Error::InvalidTimeout as u32, 37);
+    assert_eq!(Error::BatchTooLarge as u32, 38);
+    assert_eq!(Error::CancelWindowClosed as u32, 39);
+    assert_eq!(Error::RelayerAlreadyDisabled as u32, 40);
+    assert_eq!(Error::InvalidBatch as u32, 41);
+    assert_eq!(Error::RelayerAlreadyListed as u32, 42);
+    assert_eq!(Error::TooManyRelayers as u32, 43);
+    assert_eq!(Error::RelayerNotListed as u32, 44);
+    assert_eq!(Error::LastRelayer as u32, 45);
 }
 
 enum ErrorReachability {
@@ -211,10 +224,75 @@ const fn reachability(err: Error) -> ErrorReachability {
             test_fn: "set_token_validates",
             variant: "InvalidLimits",
         },
+        Error::UpgradeExpired => ErrorReachability::Tested {
+            file: "admin.rs",
+            test_fn: "upgrade_expired_after_execution_window",
+            variant: "UpgradeExpired",
+        },
+        Error::UpgradeAlreadyPending => ErrorReachability::Tested {
+            file: "admin.rs",
+            test_fn: "upgrade_can_be_replaced_cancelled_and_delay_only_increased",
+            variant: "UpgradeAlreadyPending",
+        },
+        Error::RefundWindowOpen => ErrorReachability::Tested {
+            file: "fund.rs",
+            test_fn: "top_up_rejected_after_refund_window_opens",
+            variant: "RefundWindowOpen",
+        },
+        Error::RelayerLimitNotSet => ErrorReachability::Tested {
+            file: "admin.rs",
+            test_fn: "remove_relayer_limit_clears_limit_and_rejects_missing",
+            variant: "RelayerLimitNotSet",
+        },
         Error::NoFeesToWithdraw => ErrorReachability::Tested {
             file: "admin.rs",
             test_fn: "withdraw_fees_auth_and_sweep",
             variant: "NoFeesToWithdraw",
+        },
+        Error::InvalidTimeout => ErrorReachability::Tested {
+            file: "dispute.rs",
+            test_fn: "set_dispute_timeout_rejects_zero",
+            variant: "InvalidTimeout",
+        },
+        Error::BatchTooLarge => ErrorReachability::Tested {
+            file: "ttl.rs",
+            test_fn: "keeper_bump_rejects_oversized_list",
+            variant: "BatchTooLarge",
+        },
+        Error::CancelWindowClosed => ErrorReachability::Tested {
+            file: "refund.rs",
+            test_fn: "cancel_bounty_rejects_after_deadline",
+            variant: "CancelWindowClosed",
+        },
+        Error::RelayerAlreadyDisabled => ErrorReachability::Tested {
+            file: "release.rs",
+            test_fn: "disable_relayer_is_one_way_and_blocks_future_relayer_release",
+            variant: "RelayerAlreadyDisabled",
+        },
+        Error::InvalidBatch => ErrorReachability::Tested {
+            file: "release.rs",
+            test_fn: "release_many_rejects_empty_batch",
+            variant: "InvalidBatch",
+        },
+        Error::RelayerAlreadyListed => ErrorReachability::Tested {
+            file: "admin.rs",
+            test_fn: "add_relayer_rejects_a_listed_address_and_a_full_set",
+            variant: "RelayerAlreadyListed",
+        },
+        Error::TooManyRelayers => ErrorReachability::Tested {
+            file: "admin.rs",
+            test_fn: "add_relayer_rejects_a_listed_address_and_a_full_set",
+            variant: "TooManyRelayers",
+        },
+        Error::RelayerNotListed => ErrorReachability::Tested {
+            file: "admin.rs",
+            test_fn: "remove_relayer_rejects_unknown_and_last_relayer",
+            variant: "RelayerNotListed",
+        },
+        Error::LastRelayer => ErrorReachability::Tested {
+            file: "admin.rs",
+            test_fn: "remove_relayer_rejects_unknown_and_last_relayer",
+            variant: "LastRelayer",
         },
     }
 }
@@ -251,7 +329,20 @@ const ALL_ERRORS: &[Error] = &[
     Error::InvalidKey,
     Error::ContractAddressRejected,
     Error::InvalidLimits,
+    Error::UpgradeExpired,
+    Error::UpgradeAlreadyPending,
+    Error::RefundWindowOpen,
+    Error::RelayerLimitNotSet,
     Error::NoFeesToWithdraw,
+    Error::InvalidTimeout,
+    Error::BatchTooLarge,
+    Error::CancelWindowClosed,
+    Error::RelayerAlreadyDisabled,
+    Error::InvalidBatch,
+    Error::RelayerAlreadyListed,
+    Error::TooManyRelayers,
+    Error::RelayerNotListed,
+    Error::LastRelayer,
 ];
 
 #[test]

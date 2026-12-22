@@ -1,6 +1,9 @@
+use soroban_sdk::token::StellarAssetClient;
+
 use crate::{
     storage::MAX_BOUNTIES_LIMIT,
-    test::setup::{Ctx, UNIT},
+    test::setup::{Ctx, DAY, FEE_BPS, GRACE, REPO, UNIT},
+    Bounty, DataKey, Status, Totals,
 };
 
 #[test]
@@ -107,4 +110,169 @@ fn get_bounties_with_zero_limit_is_empty() {
     c.fund(1);
     c.fund(2);
     assert!(c.client.get_bounties(&1, &0).is_empty());
+}
+
+/// #309: bounties stored under the legacy single-entry `DataKey::Bounty(id)`
+/// remain readable and rewrite themselves as terms plus state on first write.
+#[test]
+fn legacy_single_bounty_supports_release_and_refund() {
+    let c = Ctx::new();
+    let deadline = c.now() + 7 * DAY;
+    let amount = 100 * UNIT;
+    let released_id = 1u64;
+    let refunded_id = 2u64;
+    let released_issue = 700u64;
+    let refunded_issue = 701u64;
+
+    let released_bounty = Bounty {
+        id: released_id,
+        maintainer: c.maintainer.clone(),
+        repo_id: REPO,
+        issue: released_issue,
+        token: c.token.clone(),
+        amount,
+        fee_bps: FEE_BPS,
+        grace_secs: GRACE,
+        deadline,
+        relayer_allowed: true,
+        status: Status::Open,
+        winner: None,
+    };
+    let refunded_bounty = Bounty {
+        id: refunded_id,
+        maintainer: c.maintainer.clone(),
+        repo_id: REPO,
+        issue: refunded_issue,
+        token: c.token2.clone(),
+        amount,
+        fee_bps: FEE_BPS,
+        grace_secs: GRACE,
+        deadline,
+        relayer_allowed: true,
+        status: Status::Open,
+        winner: None,
+    };
+
+    c.env.as_contract(&c.client.address, || {
+        c.env
+            .storage()
+            .persistent()
+            .set(&DataKey::Bounty(released_id), &released_bounty);
+        c.env
+            .storage()
+            .persistent()
+            .set(&DataKey::Bounty(refunded_id), &refunded_bounty);
+        c.env
+            .storage()
+            .persistent()
+            .set(&DataKey::ActiveByIssue(REPO, released_issue), &released_id);
+        c.env
+            .storage()
+            .persistent()
+            .set(&DataKey::ActiveByIssue(REPO, refunded_issue), &refunded_id);
+        let totals = Totals {
+            funded: amount,
+            held: amount,
+            ..Totals::default()
+        };
+        c.env
+            .storage()
+            .persistent()
+            .set(&DataKey::Totals(c.token.clone()), &totals);
+        c.env
+            .storage()
+            .persistent()
+            .set(&DataKey::Totals(c.token2.clone()), &totals);
+        c.env
+            .storage()
+            .instance()
+            .set(&DataKey::NextId, &(refunded_id + 1));
+    });
+    StellarAssetClient::new(&c.env, &c.token).mint(&c.client.address, &amount);
+    StellarAssetClient::new(&c.env, &c.token2).mint(&c.client.address, &amount);
+
+    // Reads fall back to the legacy entry without migrating it.
+    let legacy = c.client.get_bounty(&released_id);
+    assert_eq!(legacy.id, released_id);
+    assert_eq!(legacy.issue, released_issue);
+    assert_eq!(legacy.amount, amount);
+    assert_eq!(legacy.status, Status::Open);
+    assert_eq!(
+        c.client.get_bounty_status(&released_id),
+        (Status::Open, None)
+    );
+    assert_eq!(c.client.active_bounty(&REPO, &released_issue), Some(released_id));
+    assert_eq!(c.client.bounty_count(), 2);
+    c.env.as_contract(&c.client.address, || {
+        assert!(c
+            .env
+            .storage()
+            .persistent()
+            .has(&DataKey::Bounty(released_id)));
+        assert!(!c
+            .env
+            .storage()
+            .persistent()
+            .has(&DataKey::BountyTerms(released_id)));
+        assert!(!c
+            .env
+            .storage()
+            .persistent()
+            .has(&DataKey::BountyState(released_id)));
+    });
+
+    // Release migrates the legacy record as its first write.
+    let settlement = c
+        .client
+        .release(&c.maintainer, &released_id, &c.winner, &0u64);
+    assert_eq!(settlement.net, 97 * UNIT);
+    assert_eq!(settlement.fee, 3 * UNIT);
+    assert_eq!(c.bal(&c.token, &c.winner), 97 * UNIT);
+    assert_eq!(c.client.get_bounty(&released_id).status, Status::Released);
+    assert_eq!(c.client.active_bounty(&REPO, &released_issue), None);
+    c.env.as_contract(&c.client.address, || {
+        assert!(!c
+            .env
+            .storage()
+            .persistent()
+            .has(&DataKey::Bounty(released_id)));
+        assert!(c
+            .env
+            .storage()
+            .persistent()
+            .has(&DataKey::BountyTerms(released_id)));
+        assert!(c
+            .env
+            .storage()
+            .persistent()
+            .has(&DataKey::BountyState(released_id)));
+    });
+    c.assert_invariant(&c.token);
+
+    // Refund also migrates its legacy record on first write.
+    c.set_time(deadline + GRACE);
+    let maintainer_before = c.bal(&c.token2, &c.maintainer);
+    let refunded = c.client.refund(&c.maintainer, &refunded_id);
+    assert_eq!(refunded.amount, amount);
+    assert_eq!(c.bal(&c.token2, &c.maintainer), maintainer_before + amount);
+    assert_eq!(c.client.get_bounty(&refunded_id).status, Status::Refunded);
+    assert_eq!(c.client.active_bounty(&REPO, &refunded_issue), None);
+    c.env.as_contract(&c.client.address, || {
+        assert!(!c
+            .env
+            .storage()
+            .persistent()
+            .has(&DataKey::Bounty(refunded_id)));
+        assert!(c
+            .env
+            .storage()
+            .persistent()
+            .has(&DataKey::BountyTerms(refunded_id)));
+        assert!(c
+            .env
+            .storage()
+            .persistent()
+            .has(&DataKey::BountyState(refunded_id)));
+    });
+    c.assert_invariant(&c.token2);
 }

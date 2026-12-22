@@ -1,6 +1,6 @@
 {
   "network": "testnet",
   "contract_id": "CCEKBPYCWKNTXIQLXJHVAF7RYGUZZ6MITA7VVJBOK5BHXUO44ELZ4F4V",
-  "wasm_hash": null,
-  "commit": null
+  "wasm_hash": "892d71d8a0fde691f616936c5f9fe8aa34ae50c13d2dd5918f0320c36551855a",
+  "commit": "4646f97ccfcb526e59720bb94f4008a6d6b9d706"
 }

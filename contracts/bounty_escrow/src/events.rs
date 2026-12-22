@@ -1,4 +1,4 @@
-use soroban_sdk::{contractevent, Address, BytesN, Symbol, Vec};
+use soroban_sdk::{contractevent, contracttype, Address, BytesN, Symbol, Vec};
 
 use crate::types::SplitPayout;
 
@@ -35,6 +35,8 @@ pub struct Released {
     pub caller: Address,
     /// True when the winner could not be paid now and the net is claimable later.
     pub deferred: bool,
+    /// The merged pull request number that triggered this payout (#70).
+    pub pr_number: u64,
 }
 
 #[contractevent(topics = ["bounty", "released_split"])]
@@ -94,6 +96,18 @@ pub struct Initialized {
 pub struct ConfigChanged {
     #[topic]
     pub field: Symbol,
+    pub old_value: Option<ConfigValue>,
+    pub new_value: Option<ConfigValue>,
+}
+
+/// Typed configuration values carried by `ConfigChanged` events.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ConfigValue {
+    FeeBps(u32),
+    GraceSecs(u64),
+    Durations(u64, u64),
+    Role(Address),
 }
 
 /// emitted by `set_guardian`. `guardian` is `None` when the guardian is cleared.
@@ -189,5 +203,21 @@ pub struct MaintainerDeferred {
     #[topic]
     pub id: u64,
     pub maintainer: Address,
+    pub amount: i128,
+}
+
+/// The maintainer revoked relayer-initiated release on this bounty (#73). One-way: once
+/// disabled, `relayer_allowed` cannot be turned back on for this bounty.
+#[contractevent(topics = ["bounty", "relayer_disabled"])]
+pub struct RelayerDisabled {
+    #[topic]
+    pub id: u64,
+}
+
+/// The maintainer and arbiter co-signed cancellation of an open bounty before its deadline (#71).
+#[contractevent(topics = ["bounty", "cancelled"])]
+pub struct Cancelled {
+    #[topic]
+    pub id: u64,
     pub amount: i128,
 }

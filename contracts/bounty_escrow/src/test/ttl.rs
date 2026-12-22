@@ -147,7 +147,7 @@ fn keeper_bump_rejects_oversized_list() {
     }
     assert_eq!(
         c.client.try_bump(&ids).unwrap_err().unwrap(),
-        Error::AmountTooLarge
+        Error::BatchTooLarge
     );
 }
 
@@ -159,7 +159,7 @@ fn terminal_bounties_do_not_bump_on_read() {
     let bounty_key = DataKey::BountyTerms(id);
 
     // Release the bounty to terminal state
-    c.client.release(&c.maintainer, &id, &c.winner);
+    c.client.release(&c.maintainer, &id, &c.winner, &0u64);
 
     // Advance 40 days
     c.env.ledger().with_mut(|li| {
@@ -215,7 +215,7 @@ fn bump_mixed_list_extends_only_open_bounties() {
     let disputed = c.fund(402);
     c.client.open_dispute(&c.arbiter, &disputed);
     let released = c.fund(403);
-    c.client.release(&c.maintainer, &released, &c.winner);
+    c.client.release(&c.maintainer, &released, &c.winner, &0u64);
     let unknown = 9_999u64;
 
     c.env.ledger().with_mut(|li| {

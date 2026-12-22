@@ -85,19 +85,30 @@ pub(crate) fn release(
     caller: Address,
     bounty_id: u64,
     winner: Address,
+    pr_number: u64,
 ) -> Result<ReleaseSettlement, Error> {
     caller.require_auth();
+    release_authorized(env, caller, bounty_id, winner, pr_number)
+}
+
+/// Release body for a caller that has already authorized this invocation.
+/// `release_many` authorizes once and calls this per batch leg (#74).
+pub(crate) fn release_authorized(
+    env: Env,
+    caller: Address,
+    bounty_id: u64,
+    winner: Address,
+    pr_number: u64,
+) -> Result<ReleaseSettlement, Error> {
     let cfg = storage::get_config(&env)?;
     let mut b = storage::get_bounty(&env, bounty_id).ok_or(Error::BountyNotFound)?;
     if b.status != Status::Open {
         return Err(Error::InvalidStatus);
     }
-    if authorize_release(&caller, &b, &cfg)? == ReleaseRole::Relayer {
+    if authorize_release(&env, &caller, &b, &cfg)? == ReleaseRole::Relayer {
         charge_relayer(&env, &b.token, b.amount)?;
     }
-    if winner == b.maintainer || winner == env.current_contract_address() {
-        return Err(Error::SelfPayout);
-    }
+    check_winner(&env, &cfg, &b.maintainer, &winner)?;
     let fee = fees::fee(b.amount, b.fee_bps)?;
     let net = fees::net(b.amount, b.fee_bps)?;
 
@@ -131,6 +142,7 @@ pub(crate) fn release(
         fee,
         caller,
         deferred: !paid,
+        pr_number,
     }
     .publish(&env);
     Ok(ReleaseSettlement {
@@ -155,7 +167,7 @@ pub(crate) fn release_split(
     if winners.is_empty() || winners.len() > MAX_WINNERS {
         return Err(Error::InvalidWinners);
     }
-    if authorize_release(&caller, &b, &cfg)? == ReleaseRole::Relayer {
+    if authorize_release(&env, &caller, &b, &cfg)? == ReleaseRole::Relayer {
         charge_relayer(&env, &b.token, b.amount)?;
     }
 
@@ -251,6 +263,67 @@ pub(crate) fn refundable_at(env: Env, bounty_id: u64) -> Result<u64, Error> {
         .deadline
         .checked_add(bounty.grace_secs)
         .ok_or(Error::Overflow)
+}
+
+/// One-way revocation of relayer-initiated release on a single bounty (#73).
+/// There is no corresponding `enable_relayer`: once off, it stays off for this bounty.
+pub(crate) fn disable_relayer(env: Env, maintainer: Address, bounty_id: u64) -> Result<(), Error> {
+    maintainer.require_auth();
+    storage::get_config(&env)?;
+    let mut b = storage::get_bounty(&env, bounty_id).ok_or(Error::BountyNotFound)?;
+    if maintainer != b.maintainer {
+        return Err(Error::Unauthorized);
+    }
+    if !b.relayer_allowed {
+        return Err(Error::RelayerAlreadyDisabled);
+    }
+    b.relayer_allowed = false;
+    storage::set_bounty(&env, &b);
+    events::RelayerDisabled { id: bounty_id }.publish(&env);
+    Ok(())
+}
+
+/// Cancels an `Open` bounty before its deadline on the joint signature of the maintainer and
+/// the arbiter (#71). Full refund, no fee; the active `(repo_id, issue)` lock is cleared by
+/// `close_bounty` exactly as it is on `refund`.
+pub(crate) fn cancel_bounty(
+    env: Env,
+    maintainer: Address,
+    arbiter: Address,
+    bounty_id: u64,
+) -> Result<RefundSettlement, Error> {
+    maintainer.require_auth();
+    arbiter.require_auth();
+    let cfg = storage::get_config(&env)?;
+    if arbiter != cfg.arbiter {
+        return Err(Error::Unauthorized);
+    }
+    let mut b = storage::get_bounty(&env, bounty_id).ok_or(Error::BountyNotFound)?;
+    if maintainer != b.maintainer {
+        return Err(Error::Unauthorized);
+    }
+    if b.status != Status::Open {
+        return Err(Error::InvalidStatus);
+    }
+    if env.ledger().timestamp() >= b.deadline {
+        return Err(Error::CancelWindowClosed);
+    }
+    close_bounty(&env, &mut b, Status::Cancelled, None);
+    let mut t = storage::get_totals(&env, &b.token);
+    t.record_refund(b.amount)?;
+    storage::set_totals(&env, &b.token, &t);
+
+    let me = env.current_contract_address();
+    let tok = token::Client::new(&env, &b.token);
+    if !matches!(tok.try_transfer(&me, &b.maintainer, &b.amount), Ok(Ok(()))) {
+        defer_maintainer(&env, bounty_id, &b.maintainer, &b.token, b.amount)?;
+    }
+    events::Cancelled {
+        id: bounty_id,
+        amount: b.amount,
+    }
+    .publish(&env);
+    Ok(RefundSettlement { amount: b.amount })
 }
 
 pub(crate) fn open_dispute(env: Env, caller: Address, bounty_id: u64) -> Result<(), Error> {
@@ -639,12 +712,11 @@ fn calculate_split(
     if winners.is_empty() || winners.len() > MAX_WINNERS {
         return Err(Error::InvalidWinners);
     }
+    let cfg = storage::get_config(env)?;
     let mut total_bps = 0u32;
     for index in 0..winners.len() {
         let entry = winners.get(index).ok_or(Error::InvalidSplit)?;
-        if entry.winner == bounty.maintainer || entry.winner == env.current_contract_address() {
-            return Err(Error::SelfPayout);
-        }
+        check_winner(env, &cfg, &bounty.maintainer, &entry.winner)?;
         total_bps = total_bps
             .checked_add(entry.share_bps)
             .ok_or(Error::Overflow)?;
@@ -714,7 +786,7 @@ pub(crate) fn quote_fee(_env: Env, amount: i128, fee_bps: u32) -> Result<(i128, 
 pub(crate) fn bump(env: Env, bounty_ids: Vec<u64>) -> Result<(), Error> {
     storage::get_config(&env)?;
     if bounty_ids.len() > MAX_BUMP_LIMIT {
-        return Err(Error::AmountTooLarge);
+        return Err(Error::BatchTooLarge);
     }
     for id in bounty_ids.iter() {
         if let Some(b) = storage::peek_bounty(&env, id) {

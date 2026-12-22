@@ -1,11 +1,86 @@
+use proptest::prelude::*;
 use soroban_sdk::{
-    testutils::{Address as _, Events as _},
+    testutils::{Address as _, Events as _, MockAuth, MockAuthInvoke},
     token::StellarAssetClient,
-    Address, BytesN, Event,
+    Address, BytesN, Event, IntoVal,
 };
 
 use super::setup::*;
 use crate::{events::EvidenceRecorded, Error, Status};
+
+#[test]
+fn admin_cannot_open_dispute_or_resolve() {
+    // #82: admin power is config/upgrade only; mock a real, specifically-
+    // addressed admin signature (not `mock_all_auths`' blanket pass) to prove
+    // rejection is the maintainer/arbiter check, not a missing signature.
+    let c = Ctx::new();
+    let id = c.fund(1);
+    c.env.mock_auths(&[MockAuth {
+        address: &c.admin,
+        invoke: &MockAuthInvoke {
+            contract: &c.client.address,
+            fn_name: "open_dispute",
+            args: (c.admin.clone(), id).into_val(&c.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert_eq!(
+        c.client
+            .try_open_dispute(&c.admin, &id)
+            .unwrap_err()
+            .unwrap(),
+        Error::Unauthorized
+    );
+
+    c.env.mock_all_auths();
+    let disputed_id = c.fund(2);
+    c.client.open_dispute(&c.arbiter, &disputed_id);
+    c.env.mock_auths(&[MockAuth {
+        address: &c.admin,
+        invoke: &MockAuthInvoke {
+            contract: &c.client.address,
+            fn_name: "resolve",
+            args: (
+                c.admin.clone(),
+                disputed_id,
+                Some(c.winner.clone()),
+                10_000u32,
+            )
+                .into_val(&c.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert_eq!(
+        c.client
+            .try_resolve(&c.admin, &disputed_id, &Some(c.winner.clone()), &10_000)
+            .unwrap_err()
+            .unwrap(),
+        Error::Unauthorized
+    );
+}
+
+#[test]
+fn set_arbiter_rotation_moves_dispute_power_mid_dispute() {
+    // #84: a dispute opened under one arbiter must be resolvable only by the
+    // arbiter configured at resolve time, not whoever was arbiter when the
+    // dispute was opened.
+    let c = Ctx::new();
+    let id = disputed(&c); // opened by the original arbiter
+    let new_arbiter = Address::generate(&c.env);
+    c.client.set_arbiter(&c.admin, &new_arbiter);
+
+    assert_eq!(
+        c.client
+            .try_resolve(&c.arbiter, &id, &Some(c.winner.clone()), &10_000)
+            .unwrap_err()
+            .unwrap(),
+        Error::Unauthorized
+    );
+
+    c.client
+        .resolve(&new_arbiter, &id, &Some(c.winner.clone()), &10_000);
+    assert_eq!(c.client.get_bounty(&id).status, Status::Resolved);
+}
 
 #[test]
 fn maintainer_and_arbiter_can_open() {
@@ -69,7 +144,7 @@ fn cannot_open_twice_or_after_close() {
         Error::InvalidStatus
     );
     let id2 = c.fund(2);
-    c.client.release(&c.maintainer, &id2, &c.winner);
+    c.client.release(&c.maintainer, &id2, &c.winner, &0u64);
     assert_eq!(
         c.client
             .try_open_dispute(&c.maintainer, &id2)
@@ -354,7 +429,7 @@ fn resolve_with_evidence_still_rejects_the_arbiter_as_winner() {
 #[test]
 fn resolve_at_max_fee_with_even_split_is_exact() {
     let c = Ctx::new();
-    c.client.set_fee(&c.admin, &crate::fees::MAX_FEE_BPS);
+    c.raise_fee(crate::fees::MAX_FEE_BPS);
     let id = disputed(&c);
     let maintainer_before = c.bal(&c.token, &c.maintainer);
 
@@ -375,7 +450,48 @@ fn resolve_at_max_fee_with_even_split_is_exact() {
     c.assert_invariant(&c.token);
 }
 
-// ── remove_token during a dispute ─────────────────────────────────────
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 32,
+        ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn resolve_conserves_bounty_amount(
+        amount in 1i128..=(500 * UNIT),
+        winner_bps in 0u32..=10_000,
+        fee_bps in 0u32..=crate::fees::MAX_FEE_BPS,
+    ) {
+        let c = CtxBuilder::new()
+            .fee_bps(fee_bps)
+            .limits(1, 500 * UNIT)
+            .build();
+        let bounty_id = c.fund_with(1, amount, true);
+        c.client.open_dispute(&c.arbiter, &bounty_id);
+
+        let settlement = c.client.resolve(
+            &c.arbiter,
+            &bounty_id,
+            &Some(c.winner.clone()),
+            &winner_bps,
+        );
+
+        let winner_portion = crate::fees::portion(amount, winner_bps).unwrap();
+        let expected_fee = crate::fees::fee(winner_portion, fee_bps).unwrap();
+        prop_assert!(settlement.winner_net >= 0);
+        prop_assert!(settlement.fee >= 0);
+        prop_assert!(settlement.maintainer_amount >= 0);
+        prop_assert_eq!(settlement.winner_net, winner_portion - expected_fee);
+        prop_assert_eq!(settlement.fee, expected_fee);
+        prop_assert_eq!(settlement.maintainer_amount, amount - winner_portion);
+        prop_assert_eq!(
+            settlement.winner_net + settlement.fee + settlement.maintainer_amount,
+            amount,
+        );
+    }
+}
+
+// ── remove_token during a dispute (#108) ─────────────────────────────────────
 
 #[test]
 fn remove_token_during_dispute_does_not_block_resolve() {
@@ -486,7 +602,19 @@ fn dispute_opened_after_refund_window_blocks_refund_and_resolves() {
     c.assert_invariant(&c.token);
 }
 
-// ── set_dispute_timeout applies to disputes already open ─────────────
+#[test]
+fn set_dispute_timeout_rejects_zero() {
+    let c = Ctx::new();
+    assert_eq!(
+        c.client
+            .try_set_dispute_timeout(&c.admin, &0)
+            .unwrap_err()
+            .unwrap(),
+        Error::InvalidTimeout
+    );
+}
+
+// ── set_dispute_timeout applies to disputes already open (#291) ─────────────
 
 /// `expire_dispute` reads the live timeout, not a snapshot. Changing the
 /// timeout therefore moves the expiry of disputes that are already open, in

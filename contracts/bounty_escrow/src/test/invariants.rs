@@ -1,7 +1,7 @@
 use std::{vec, vec::Vec};
 
 use proptest::prelude::*;
-use soroban_sdk::{testutils::Address as _, Address};
+use soroban_sdk::{testutils::Address as _, token::StellarAssetClient, Address};
 
 use super::setup::*;
 use crate::Status;
@@ -25,6 +25,10 @@ enum Op {
         pick: usize,
     },
     Resolve {
+        pick: usize,
+        bps: u32,
+    },
+    ResolveDeferred {
         pick: usize,
         bps: u32,
     },
@@ -60,6 +64,7 @@ fn op() -> impl Strategy<Value = Op> {
         (0usize..8).prop_map(|pick| Op::Refund { pick }),
         (0usize..8).prop_map(|pick| Op::Dispute { pick }),
         (0usize..8, 0u32..=10_000).prop_map(|(pick, bps)| Op::Resolve { pick, bps }),
+        (0usize..8, 1u32..=10_000).prop_map(|(pick, bps)| Op::ResolveDeferred { pick, bps }),
         (0u64..40).prop_map(|days| Op::Wait { days }),
         (any::<bool>(), any::<bool>())
             .prop_map(|(tok, by_admin)| Op::WithdrawFees { tok, by_admin }),
@@ -99,7 +104,7 @@ proptest! {
                 Op::Release { pick, by_relayer } if !ids.is_empty() => {
                     let id = ids[pick % ids.len()];
                     let who = if by_relayer { &c.relayer } else { &c.maintainer };
-                    let _ = c.client.try_release(who, &id, &winner2);
+                    let _ = c.client.try_release(who, &id, &winner2, &0u64);
                 }
                 Op::Refund { pick } if !ids.is_empty() => {
                     let _ = c.client.try_refund(&c.maintainer, &ids[pick % ids.len()]);
@@ -110,6 +115,39 @@ proptest! {
                 Op::Resolve { pick, bps } if !ids.is_empty() => {
                     let w = if bps > 0 { Some(c.winner.clone()) } else { None };
                     let _ = c.client.try_resolve(&c.arbiter, &ids[pick % ids.len()], &w, &bps);
+                }
+                Op::ResolveDeferred { pick, bps } if !ids.is_empty() => {
+                    let id = ids[pick % ids.len()];
+                    let bounty = c.client.get_bounty(&id);
+                    let token_client = StellarAssetClient::new(&c.env, &bounty.token);
+                    // Force the winner transfer to fail so `resolve` defers the share to `claim`.
+                    token_client.set_authorized(&c.winner, &false);
+                    let resolved = c.client.try_resolve(
+                        &c.arbiter,
+                        &id,
+                        &Some(c.winner.clone()),
+                        &bps,
+                    );
+                    token_client.set_authorized(&c.winner, &true);
+                    if let Ok(Ok(settlement)) = resolved {
+                        prop_assert!(settlement.winner_deferred);
+                        let t = c.client.get_totals(&bounty.token);
+                        // While deferred, the winner's share sits in claimable_total, not held.
+                        prop_assert_eq!(
+                            t.held + c.client.claimable_total(&bounty.token) + t.accrued_fees,
+                            c.contract_bal(&bounty.token)
+                        );
+                        c.client.claim(&c.winner, &id);
+                        let t = c.client.get_totals(&bounty.token);
+                        prop_assert_eq!(
+                            t.funded,
+                            t.released_net + t.fees + t.refunded + t.held
+                        );
+                        prop_assert_eq!(
+                            t.held + c.client.claimable_total(&bounty.token) + t.accrued_fees,
+                            c.contract_bal(&bounty.token)
+                        );
+                    }
                 }
                 Op::Wait { days } => c.set_time(c.now() + days * DAY),
                 Op::WithdrawFees { tok, by_admin } => {
