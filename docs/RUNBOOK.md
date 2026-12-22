@@ -222,3 +222,39 @@ The deploy script refuses to overwrite an existing record; set `OVERWRITE_DEPLOY
 ## Related
 
 [Contract reference](CONTRACT.md) · [Threat model](THREAT.md) · [Before mainnet](../README.md#before-mainnet)
+
+
+---
+
+## Unclaimed Deferred Payouts
+
+When a bounty is released (`release`) or resolved (`resolve`) to a winner who does not yet hold a trustline for the payout token, the contract records a **deferred credit** instead of failing the settlement. The winner must add the token trustline and call `claim` to withdraw their funds.
+
+### 1. Listing Deferred Credits from Events
+
+Query `released` events where `deferred: true` (or `resolved` events) and cross-reference against `claimed` events for the same `(bounty_id, winner)` pair:
+
+```bash
+# List release events
+stellar events --id <CONTRACT_ID> --start-ledger <START_LEDGER> --topic bounty,released --output json
+
+# List claim events
+stellar events --id <CONTRACT_ID> --start-ledger <START_LEDGER> --topic bounty,claimed --output json
+```
+
+Any `(bounty_id, winner)` present in a deferred `released` event without a matching `claimed` event still has an unclaimed deferred credit in persistent storage.
+
+### 2. What to Tell a Winner & How Long the Credit Lives
+
+- **How to claim:** The winner must establish a trustline for the bounty's payout token on their Stellar account, then invoke `claim(winner, token)` (or the contract's `claim` entrypoint) from that account.
+- **Credit lifetime (TTL):** Deferred credits are stored in Soroban **persistent storage**. They remain claimable as long as their ledger entry TTL has not expired. If a keeper or the winner bumps the entry TTL before expiration, the credit remains live; if the TTL expires, the entry is archived and must be restored (`stellar contract restore`) before `claim` can succeed.
+
+### 3. What the Operator Can and Cannot Do
+
+- **Can do:**
+  - Monitor `released` vs. `claimed` events to identify stale unclaimed credits.
+  - Notify the winner to add the required trustline and call `claim`.
+  - Run a keeper to bump the persistent storage TTL of unclaimed credit entries so they do not archive.
+  - Restore an archived credit entry on-chain if its TTL lapsed.
+- **Cannot do:**
+  - Redirect, claw back, or transfer a deferred credit to another address (including the maintainer or treasury). Only the recorded `winner` can claim it.
