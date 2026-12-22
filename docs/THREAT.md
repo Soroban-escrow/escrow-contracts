@@ -73,3 +73,26 @@ A single key cannot be both the maintainer and the arbiter of the same bounty. W
 - [#164](https://github.com/Soroban-escrow/escrow-contracts/issues/164) and [#165](https://github.com/Soroban-escrow/escrow-contracts/issues/165) — fee and portion input validation
 - [All security-labelled issues](https://github.com/Soroban-escrow/escrow-contracts/issues?q=label%3Asecurity)
 - [README: Before mainnet](../README.md#before-mainnet) · [CONTRACT.md](CONTRACT.md) · [RUNBOOK.md](RUNBOOK.md)
+
+
+---
+
+## State Expiry, Keeper Dependency, and Fixed-Window Relayer Limits
+
+### 1. Persistent State TTL Expiry & Keeper Dependency
+
+- **Threat:** Soroban persistent storage entries (bounty records, deferred payout credits, and token configuration) have finite Time-To-Live (TTL) ledgers. If no transaction bumps an entry's TTL before it reaches `live_until_ledger`, the entry is archived by the network.
+- **Impact:** Active bounties, unclaimed deferred credits, or contract metadata become temporarily inaccessible until an explicit `restore` footprint transaction is submitted and paid for. If a keeper stops running, users experience failed `claim`, `release`, or `refund` calls until restoration occurs.
+- **Mitigation:**
+  - Contract write paths bump persistent and instance storage TTLs on interaction.
+  - Operators run a keeper job to periodically bump TTLs for open bounties and unclaimed deferred credits (see `docs/RUNBOOK.md`).
+  - Archived persistent entries can always be restored permissionlessly via `stellar contract restore` without data loss.
+
+### 2. Fixed-Window Relayer Cap at Window Boundaries
+
+- **Threat:** The relayer rate/amount cap is enforced over fixed time windows anchored at `0` (`window_id = ledger_timestamp / window_secs`). At a window boundary, a relayer can exhaust the full cap at the end of window `N` (e.g., `t = window_secs - 1`) and immediately spend another full cap at the start of window `N + 1` (`t = window_secs`), achieving up to `2x` the nominal cap within a 2-second burst.
+- **Impact:** Burst throughput across a boundary is double the per-window limit, which could accelerate drainage if a relayer key is compromised.
+- **Mitigation:**
+  - Size per-window relayer limits assuming a worst-case `2x` boundary burst.
+  - Combine relayer caps with `pause` / guardian controls so anomalous bursts can be halted immediately.
+  - Track hardening work in open repository issues (e.g., sliding-window or token-bucket rate limiting).
