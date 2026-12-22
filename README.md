@@ -43,7 +43,7 @@ decides *whether a payment is allowed at all*, and that is the part you should a
 | | |
 |---|---|
 | **Deployed on testnet** | [`CCEKBPYC…ZF3J4RKN`](https://stellar.expert/explorer/testnet/contract/CCEKBPYCWKNTXIQLXJHVAF7RYGUZZ6MITA7VVJBOK5BHXUO44ELZ4F4V) |
-| **Size** | 32,783 bytes of Wasm (40 KiB CI gate), 59 entry points |
+| **Size** | 32,783 bytes of Wasm (40 KiB CI gate), 65 entry points |
 | **Tests** | 63, including a property test of the funds invariant |
 | **Built with** | Rust 1.99.1 · `soroban-sdk` 29.0.1 · target `wasm32v1-none` |
 | **Audited** | ❌ **No.** See [Before mainnet](#before-mainnet). |
@@ -65,6 +65,8 @@ and `cargo audit`, so install those two tools first. The individual targets are 
 `make help`; `cargo llvm-cov --package bounty_escrow` remains the optional coverage command.
 
 > **Contract ABI change (#114):** `init` now accepts `InitParams` and `fund_bounty` accepts `FundBountyParams` as single `#[contracttype]` arguments. The old positional calls will not work against newly built Wasm. Rebuild and regenerate the TypeScript bindings using `OUTPUT_DIR=../skillescrow-app/packages/contract-client ./scripts/bindings.sh` before deploying clients. See [ABI migration](docs/CONTRACT.md#abi-change-grouped-input-structs-114).
+
+For `fund_bounty`, pass one `FundBountyParams` object in both the Stellar CLI and the generated TypeScript client. CLI JSON encodes `u64` and `i128` values as decimal strings; TypeScript bindings use `bigint` values. The equivalent calls and `Option` encoding notes are in [the ABI migration guide](docs/CONTRACT.md#abi-change-grouped-input-structs-114).
 
 ### Windows
 
@@ -120,12 +122,16 @@ has always used. The effective values are printed before the deploy transaction 
 |---|---|---|
 | `FEE_BPS` | `300` | Fee in basis points passed to `init` (3%). Must be at most `1000`. |
 | `GRACE_SECS` | `259200` | Grace period after a bounty deadline, in seconds (3 days). |
-| `MIN_DURATION_SECS` | `86400` | Shortest allowed bounty duration, in seconds (1 day). |
+| `MIN_DURATION_SECS` | `86400` | Shortest allowed bounty duration, in seconds (1 day). Must be at least 1; zero is rejected by `init` and `set_durations`. |
 | `MAX_DURATION_SECS` | `7776000` | Longest allowed bounty duration, in seconds (90 days). |
 | `TOKEN_MIN` | `10000000` | Minimum funding amount per token, in stroops (1 USDC at 7 decimals). Applied to USDC if set, and to native XLM. |
 | `TOKEN_MAX` | `5000000000` | Maximum funding amount per token, in stroops (500 USDC at 7 decimals). Applied to USDC if set, and to native XLM. |
 
 Example: `FEE_BPS=500 GRACE_SECS=86400 ./scripts/deploy-testnet.sh`
+
+See [docs/PARAMETERS.md](docs/PARAMETERS.md) for the rationale behind every one of these
+defaults, the compile-time constants they interact with, and which of those constants are
+enforced by a build-time assertion.
 
 `deploy-mainnet.sh` refuses to run without `--i-have-human-approval` *and* a typed confirmation.
 
@@ -139,6 +145,7 @@ Example: `FEE_BPS=500 GRACE_SECS=86400 ./scripts/deploy-testnet.sh`
 |---|---|---|
 | fund_bounty(params: FundBountyParams) -> id | maintainer | Not paused · token allowlisted · `min ≤ amount ≤ max` · deadline within the allowed window · **no active bounty already on this issue**. Snapshots the current fee. |
 | `release(caller, bounty_id, winner)` | maintainer, **or** the relayer if `relayer_allowed` | Status is `Open` · the winner is neither the maintainer nor the contract itself. Allowed *after* the deadline too, as long as no refund has happened. |
+| `release_many(caller, releases)` | same as `release`, per bounty | 1 to 20 `(bounty_id, winner, pr_number)` items paid in one atomic transaction (#74). Any failing leg reverts the whole batch. |
 | `release_split(caller, bounty_id, winners)` | same as `release` | 1–5 unique winners; shares total 10,000 bps. One fee is charged and rounding dust goes to the first winner. |
 | `refund(maintainer, bounty_id)` | maintainer only | Status is `Open` · `now ≥ deadline + grace`. Returns the full amount, **no fee**. Works while paused. |
 | `open_dispute(caller, bounty_id)` | maintainer or arbiter | Status is `Open`. Freezes release *and* refund. |
@@ -160,11 +167,12 @@ For the signer and argument coverage of every state-changing call, see
 [the signature authorisation reference](docs/CONTRACT.md#signature-authorisation).
 
 `init` · `set_token` · `remove_token` · `set_fee` · `set_relayer` · `set_arbiter` · `set_treasury` ·
-`set_grace` · `set_durations` · `set_relayer_limit` · `set_admin` · `pause` · `unpause` ·
+`set_grace` · `set_durations` · `set_relayer_limit` · `add_relayer` · `remove_relayer` · `set_admin` · `pause` · `unpause` ·
 `propose_upgrade` · `execute_upgrade` · `cancel_upgrade`
 
 `set_admin` requires **both** the current and the incoming admin to sign, so a typo cannot lock the
-contract. `pause` blocks `fund_bounty` and nothing else.
+contract. `pause` blocks `fund_bounty` and nothing else. `set_fee` moves at most 100 bps (1 percentage
+point) per call (#76). `init` and `set_durations` require `min_duration_secs` to be at least 1 (#75).
 
 ### Errors
 
@@ -249,7 +257,7 @@ Stated plainly, because an escrow contract is only as honest as its documentatio
 | Role | Power | Bound by |
 |---|---|---|
 | **Admin** | Changes config, pauses funding, and proposes contract upgrades | Upgrades wait at least `max_duration + grace`; the delay can only increase. **Must still become a multisig before mainnet.** |
-| **Relayer** | Releases bounties automatically when a PR is merged | Only opted-in bounties; optional rolling per-token release cap; maintainer releases bypass the cap |
+| **Relayer** | Releases bounties automatically when a PR is merged | Only opted-in bounties; optional fixed-window per-token release cap; maintainer releases bypass the cap |
 | **Arbiter** | Opens a dispute on any `Open` bounty and splits it | Cannot touch an undisputed bounty; splits are capped at 100% |
 | **Maintainer** | Funds, releases, refunds, disputes | Cannot pay themselves; cannot refund before `deadline + grace` |
 

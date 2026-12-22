@@ -16,7 +16,7 @@ This contract has not been externally audited and the deployed admin is not yet 
 | Role | Compromise scenario | Impact | Mitigation / bound in code |
 |---|---|---|---|
 | **Admin** | Admin key stolen, or a single admin acts alone | Rewrites fee, grace, durations, relayer, arbiter, treasury, the token allowlist, or itself; can pause new funding; can propose and execute a code upgrade | Upgrade waits at least `max_duration + grace` and the delay can only increase; `set_admin` needs the incoming admin's signature too; fee capped at 10% (`MAX_FEE_BPS`); `pause` never blocks `release`/`refund`/`resolve`; multisig is a mainnet prerequisite; see [runbook](RUNBOOK.md) |
-| **Relayer** | Relayer key stolen or the merge-watching app is fooled | Releases opted-in bounties to an arbitrary non-maintainer address, including for a PR that was never merged | Only bounties funded with `relayer_allowed = true` are eligible; the caller must equal `config.relayer`; a rolling per-token cap (`set_relayer_limit`) bounds aggregate exposure; the maintainer can opt out entirely and sign the release; rotate immediately with `set_relayer` |
+| **Relayer** | Relayer key stolen or the merge-watching app is fooled | Releases opted-in bounties to an arbitrary non-maintainer address, including for a PR that was never merged | Only bounties funded with `relayer_allowed = true` are eligible; the caller must equal `config.relayer`; a fixed-window per-token cap (`set_relayer_limit`) bounds aggregate exposure; the maintainer can opt out entirely and sign the release; rotate immediately with `set_relayer` |
 | **Arbiter** | Arbiter key stolen or arbiter colludes with a claimant | Opens a dispute on any `Open` bounty and splits a disputed bounty 100% to a colluding winner, taking the whole pot | Cannot touch an undisputed bounty; `winner_bps ≤ 10_000`; winner may not be the maintainer, the contract, the arbiter or the treasury (`SelfPayout`, `ConflictOfInterest`); only one dispute per bounty; `expire_dispute` returns an ignored dispute to `Open` after the timeout; `resolve_with_evidence` anchors a SHA-256 digest on-chain |
 | **Maintainer** | Maintainer key stolen, or the maintainer acts in bad faith | Refunds their own bounty after the deadline, releases to a colluding winner, or inflates the pot with top-ups | Cannot pay themselves or the contract (`SelfPayout`); `refund` only at/after `deadline + grace` using the grace snapshotted at funding; one dispute per bounty; `extend_deadline` can only lengthen and is capped by `max_duration`; top-ups are capped by the token `max_amount` and 10 per bounty |
 | **Winner / contributor** | Malicious account calls `claim` | Tries to claim a deferred payout that is not theirs, or claim twice | `claim` requires the recorded winner's signature, an existing unclaimed record, and the caller to equal the recorded winner; the amount was fixed when the payout was deferred |
@@ -73,3 +73,26 @@ A single key cannot be both the maintainer and the arbiter of the same bounty. W
 - [#164](https://github.com/Soroban-escrow/escrow-contracts/issues/164) and [#165](https://github.com/Soroban-escrow/escrow-contracts/issues/165) — fee and portion input validation
 - [All security-labelled issues](https://github.com/Soroban-escrow/escrow-contracts/issues?q=label%3Asecurity)
 - [README: Before mainnet](../README.md#before-mainnet) · [CONTRACT.md](CONTRACT.md) · [RUNBOOK.md](RUNBOOK.md)
+
+
+---
+
+## State Expiry, Keeper Dependency, and Fixed-Window Relayer Limits
+
+### 1. Persistent State TTL Expiry & Keeper Dependency
+
+- **Threat:** Soroban persistent storage entries (bounty records, deferred payout credits, and token configuration) have finite Time-To-Live (TTL) ledgers. If no transaction bumps an entry's TTL before it reaches `live_until_ledger`, the entry is archived by the network.
+- **Impact:** Active bounties, unclaimed deferred credits, or contract metadata become temporarily inaccessible until an explicit `restore` footprint transaction is submitted and paid for. If a keeper stops running, users experience failed `claim`, `release`, or `refund` calls until restoration occurs.
+- **Mitigation:**
+  - Contract write paths bump persistent and instance storage TTLs on interaction.
+  - Operators run a keeper job to periodically bump TTLs for open bounties and unclaimed deferred credits (see `docs/RUNBOOK.md`).
+  - Archived persistent entries can always be restored permissionlessly via `stellar contract restore` without data loss.
+
+### 2. Fixed-Window Relayer Cap at Window Boundaries
+
+- **Threat:** The relayer rate/amount cap is enforced over fixed time windows anchored at `0` (`window_id = ledger_timestamp / window_secs`). At a window boundary, a relayer can exhaust the full cap at the end of window `N` (e.g., `t = window_secs - 1`) and immediately spend another full cap at the start of window `N + 1` (`t = window_secs`), achieving up to `2x` the nominal cap within a 2-second burst.
+- **Impact:** Burst throughput across a boundary is double the per-window limit, which could accelerate drainage if a relayer key is compromised.
+- **Mitigation:**
+  - Size per-window relayer limits assuming a worst-case `2x` boundary burst.
+  - Combine relayer caps with `pause` / guardian controls so anomalous bursts can be halted immediately.
+  - Track hardening work in open repository issues (e.g., sliding-window or token-bucket rate limiting).

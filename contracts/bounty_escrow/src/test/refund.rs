@@ -1,7 +1,33 @@
-use soroban_sdk::{testutils::Address as _, Address};
+use soroban_sdk::{
+    testutils::{Address as _, Events as _, MockAuth, MockAuthInvoke},
+    Address, Event, IntoVal,
+};
 
 use super::setup::*;
 use crate::{Error, Status};
+
+#[test]
+fn admin_cannot_refund() {
+    // #82: admin power is config/upgrade only; mock a real, specifically-
+    // addressed admin signature (not `mock_all_auths`' blanket pass) to prove
+    // rejection is the maintainer check, not a missing signature.
+    let c = Ctx::new();
+    let id = c.fund(1);
+    c.set_time(c.now() + 7 * DAY + GRACE);
+    c.env.mock_auths(&[MockAuth {
+        address: &c.admin,
+        invoke: &MockAuthInvoke {
+            contract: &c.client.address,
+            fn_name: "refund",
+            args: (c.admin.clone(), id).into_val(&c.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert_eq!(
+        c.client.try_refund(&c.admin, &id).unwrap_err().unwrap(),
+        Error::Unauthorized
+    );
+}
 
 #[test]
 fn rejected_before_deadline_plus_grace() {
@@ -60,7 +86,7 @@ fn non_maintainer_rejected() {
 fn refund_after_release_rejected() {
     let c = Ctx::new();
     let id = c.fund(1);
-    c.client.release(&c.maintainer, &id, &c.winner);
+    c.client.release(&c.maintainer, &id, &c.winner, &0u64);
     c.set_time(c.now() + 30 * DAY);
     let r = c.client.try_refund(&c.maintainer, &id);
     assert_eq!(r.unwrap_err().unwrap(), Error::InvalidStatus);
@@ -82,7 +108,7 @@ fn release_after_refund_rejected() {
     let id = c.fund(1);
     c.set_time(c.now() + 30 * DAY);
     c.client.refund(&c.maintainer, &id);
-    let r = c.client.try_release(&c.maintainer, &id, &c.winner);
+    let r = c.client.try_release(&c.maintainer, &id, &c.winner, &0u64);
     assert_eq!(r.unwrap_err().unwrap(), Error::InvalidStatus);
 }
 
@@ -206,4 +232,95 @@ fn refund_after_extend_deadline_uses_new_deadline() {
     c.set_time(new_at);
     assert_eq!(c.client.refund(&c.maintainer, &id).amount, 100 * UNIT);
     c.assert_invariant(&c.token);
+}
+
+#[test]
+fn arbiter_cannot_refund() {
+    let c = Ctx::new();
+    let id = c.fund(1);
+    c.set_time(c.now() + 7 * DAY + GRACE);
+    let maintainer_before = c.bal(&c.token, &c.maintainer);
+    let contract_before = c.contract_bal(&c.token);
+
+    assert_eq!(
+        c.client.try_refund(&c.arbiter, &id).unwrap_err().unwrap(),
+        Error::Unauthorized
+    );
+    assert_eq!(c.client.get_bounty(&id).status, Status::Open);
+    assert_eq!(c.bal(&c.token, &c.maintainer), maintainer_before);
+    assert_eq!(c.contract_bal(&c.token), contract_before);
+}
+
+// ── cancel_bounty: maintainer + arbiter co-signature, before deadline (#71) ──
+
+#[test]
+fn cancel_bounty_co_signed_refunds_in_full_before_deadline() {
+    let c = Ctx::new();
+    let id = c.fund(1);
+    let maintainer_before = c.bal(&c.token, &c.maintainer);
+    let contract_before = c.contract_bal(&c.token);
+
+    let settlement = c.client.cancel_bounty(&c.maintainer, &c.arbiter, &id);
+    let expected = crate::events::Cancelled {
+        id,
+        amount: 100 * UNIT,
+    };
+    assert_eq!(
+        c.env.events().all().events().last().unwrap(),
+        &expected.to_xdr(&c.env, &c.client.address)
+    );
+
+    assert_eq!(settlement.amount, 100 * UNIT);
+    assert_eq!(c.client.get_bounty(&id).status, Status::Cancelled);
+    // Full refund, no fee.
+    assert_eq!(
+        c.bal(&c.token, &c.maintainer),
+        maintainer_before + 100 * UNIT
+    );
+    assert_eq!(c.contract_bal(&c.token), contract_before - 100 * UNIT);
+    // The active (repo_id, issue) lock is cleared, same as `refund`.
+    assert_eq!(c.client.active_bounty(&REPO, &1), None);
+    c.assert_invariant(&c.token);
+}
+
+#[test]
+fn cancel_bounty_rejects_after_deadline() {
+    let c = Ctx::new();
+    let id = c.fund(1);
+    let b = c.client.get_bounty(&id);
+    c.set_time(b.deadline);
+    let r = c.client.try_cancel_bounty(&c.maintainer, &c.arbiter, &id);
+    assert_eq!(r.unwrap_err().unwrap(), Error::CancelWindowClosed);
+}
+
+#[test]
+fn cancel_bounty_requires_the_bounty_maintainer_and_configured_arbiter() {
+    let c = Ctx::new();
+    let id = c.fund(1);
+    let other_maintainer = c.second_maintainer();
+
+    assert_eq!(
+        c.client
+            .try_cancel_bounty(&other_maintainer, &c.arbiter, &id)
+            .unwrap_err()
+            .unwrap(),
+        Error::Unauthorized
+    );
+    assert_eq!(
+        c.client
+            .try_cancel_bounty(&c.maintainer, &Address::generate(&c.env), &id)
+            .unwrap_err()
+            .unwrap(),
+        Error::Unauthorized
+    );
+    assert_eq!(c.client.get_bounty(&id).status, Status::Open);
+}
+
+#[test]
+fn cancel_bounty_rejects_non_open_status() {
+    let c = Ctx::new();
+    let id = c.fund(1);
+    c.client.release(&c.maintainer, &id, &c.winner, &0u64);
+    let r = c.client.try_cancel_bounty(&c.maintainer, &c.arbiter, &id);
+    assert_eq!(r.unwrap_err().unwrap(), Error::InvalidStatus);
 }

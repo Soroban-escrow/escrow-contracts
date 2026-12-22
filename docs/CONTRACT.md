@@ -3,7 +3,7 @@
 Soroban escrow for GitHub issue bounties. soroban-sdk 29.0.1, target `wasm32v1-none`.
 
 ## Lifecycle
-`Open -> Released | Refunded | Disputed -> Resolved`, plus `Disputed -> Open` when a dispute expires. `Open` bounties can be extended (`extend_deadline`) and topped up (`top_up`). One active bounty per `(repo_id, issue)`.
+`Open -> Released | Refunded | Cancelled | Disputed -> Resolved`, plus `Disputed -> Open` when a dispute expires. `Open` bounties can be extended (`extend_deadline`) and topped up (`top_up`). `Cancelled` is reached only through `cancel_bounty`, co-signed by the maintainer and the arbiter, before the deadline; it is a full, fee-free refund distinct from the timeout-driven `refund`. One active bounty per `(repo_id, issue)`.
 
 ## Lifecycle sequence diagrams
 
@@ -37,10 +37,10 @@ sequenceDiagram
     actor W as Winner
     participant TR as Treasury
     alt Maintainer calls release
-        M->>E: release(caller = M, id, winner)
+        M->>E: release(caller = M, id, winner, pr_number)
     else Relayer calls release, only if the bounty set relayer_allowed
-        R->>E: release(caller = R, id, winner)
-        Note over E: caller must equal config relayer<br/>charge_relayer(token, amount) against the rolling per-token cap
+        R->>E: release(caller = R, id, winner, pr_number)
+        Note over E: caller must be a listed relayer (config relayer or one added with add_relayer)<br/>charge_relayer(token, amount) against the fixed-window per-token cap
     end
     Note over E: caller signs, status must be Open<br/>winner is neither the maintainer nor the contract<br/>fee = floor(amount × fee_bps ÷ 10_000), net = amount − fee<br/>state = Released
     E->>T: try_transfer(from = Escrow, to = Winner, net)
@@ -111,12 +111,29 @@ sequenceDiagram
 | `init` | `params: InitParams` | `admin: Address`, `relayer: Address`, `arbiter: Address`, `treasury: Address`, `fee_bps: u32`, `grace_secs: u64`, `min_duration_secs: u64`, `max_duration_secs: u64` |
 | `fund_bounty` | `params: FundBountyParams` | `maintainer: Address`, `repo_id: u64`, `issue: u64`, `token: Address`, `amount: i128`, `deadline: u64`, `relayer_allowed: bool` |
 
-Rust clients must now pass references to `InitParams` and `FundBountyParams`. Stellar CLI callers pass the JSON object using `--params '<json object>'` after `init` or `fund_bounty`. In CLI JSON, `amount` is an i128 encoded as a **string**; the smaller integers and boolean are encoded as JSON numbers and boolean. For example:
+Rust clients must now pass references to `InitParams` and `FundBountyParams`. Stellar CLI callers pass the JSON object using `--params '<json object>'` after `init` or `fund_bounty`. In CLI JSON, encode every `u64` and `i128` as a decimal **string** (not a JSON number); booleans remain JSON booleans. The generated TypeScript bindings use `bigint` for these wide integers. These examples pass the same values:
 
 ```bash
 stellar contract invoke --id "$ID" --source "$MAINTAINER" --network testnet -- fund_bounty \
-  --params "{\"maintainer\":\"$MAINTAINER_ADDR\",\"repo_id\":1,\"issue\":42,\"token\":\"$TOKEN_ID\",\"amount\":\"10000000\",\"deadline\":1800000000,\"relayer_allowed\":true}"
+    --params "{\"maintainer\":\"$MAINTAINER_ADDR\",\"repo_id\":\"1\",\"issue\":\"42\",\"token\":\"$TOKEN_ID\",\"amount\":\"10000000\",\"deadline\":\"1800000000\",\"relayer_allowed\":true}"
 ```
+
+```ts
+const params: FundBountyParams = {
+    maintainer: maintainerAddress,
+    repo_id: 1n,
+    issue: 42n,
+    token: tokenAddress,
+    amount: 10_000_000n,
+    deadline: 1_800_000_000n,
+    relayer_allowed: true,
+};
+
+const tx = await client.fund_bounty({ params });
+await tx.signAndSend();
+```
+
+`FundBountyParams` itself has no `Option` fields. In generated TypeScript bindings, a Soroban `Option<T>` is typed as `T | undefined`: supply the value for `Some(value)` or `undefined` for `None`. In CLI JSON, use the value for `Some(value)` or `null` for `None`.
 
 To regenerate the TypeScript contract client from the rebuilt Wasm, run `OUTPUT_DIR=/path/to/escrow-app/packages/contract-client ./scripts/bindings.sh`. This script rebuilds the Wasm and overwrites the target client with Stellar-generated bindings; the generated client lives in the downstream escrow-app repository and must be regenerated and deployed together with this breaking contract release. Neither old positional TypeScript calls nor old CLI flags are compatible with the new Wasm ABI.
 
@@ -131,7 +148,7 @@ recipient, token, amount, or administrative target.
 | Entry point | Required signer(s) | Arguments authorised |
 |---|---|---|
 | `fund_bounty` | maintainer | maintainer, repo id, issue, token, amount, deadline, relayer flag |
-| `release` / `release_split` | caller | caller, bounty id, winner or winner shares |
+| `release` / `release_split` / `release_many` | caller | caller, bounty id, winner or winner shares; each leg of a batch is authorised for its own bounty |
 | `refund`, `extend_deadline`, `top_up` | maintainer | maintainer, bounty id, and the requested refund, deadline, or amount change |
 | `open_dispute` | caller | caller and bounty id; caller must be the maintainer or arbiter |
 | `resolve` / `resolve_with_evidence` | arbiter | arbiter, bounty id, winner, split, and evidence hash where supplied |
@@ -144,10 +161,13 @@ two-signer administrative call: both the current and incoming administrator
 must authorise the exact handoff.
 | Function | Auth | Notes / errors |
 |---|---|---|
-| `init(params: InitParams)` | admin | once (`AlreadyInitialized`); `fee_bps <= 1000` (`InvalidFee`); `min <= max` (`InvalidDeadline`) |
+| `init(params: InitParams)` | admin | once (`AlreadyInitialized`); `fee_bps <= 1000` (`InvalidFee`); `min > 0` and `min <= max` (`InvalidDeadline`) |
 | `fund_bounty(params: FundBountyParams) -> id` | maintainer | `Paused`, `TokenNotAllowed`, `AmountTooSmall/Large`, `InvalidDeadline`, `IssueAlreadyFunded`. Snapshots per-token fee override if set, else global `fee_bps`. Snapshots `grace_secs` from the policy at funding time (see #163). |
-| `release(caller, id, winner)` | maintainer, or relayer if `relayer_allowed` | `InvalidStatus`, `Unauthorized`, `RelayerNotAllowed`, `SelfPayout` (winner is the maintainer or the contract itself). Allowed after deadline until refunded. Pays `amount - fee` to winner, `fee` to treasury. If the winner's transfer fails (for example, no trustline), the release still succeeds and the net becomes a claim (`deferred = true`). |
+| `release(caller, id, winner, pr_number)` | maintainer, or relayer if `relayer_allowed` | `InvalidStatus`, `Unauthorized`, `RelayerNotAllowed`, `SelfPayout` (winner is the maintainer or the contract itself). Allowed after deadline until refunded. Pays `amount - fee` to winner; `fee` is added to that token's accrued-fee pool, not sent to treasury directly. `withdraw_fees` later pays the whole pool to `cfg.treasury` as read at withdrawal time, not the treasury in effect when any individual bounty was released — a `set_treasury` rotation before `withdraw_fees` is called redirects fees already accrued from bounties released under the old treasury (#85). If the winner's transfer fails (for example, no trustline), the release still succeeds and the net becomes a claim (`deferred = true`). `pr_number` is recorded as-is on the `released` event (#70) so a payout can be correlated on-chain with the merged pull request; it is not validated against GitHub. |
 | `release_split(caller, id, winners)` | same as `release` | 1–5 unique winners whose shares total 10,000 bps. The fee is charged once; integer dust goes to the first winner. |
+| `release_many(caller, releases)` | same as `release`, per bounty | 1 to 20 `ReleaseBatchItem { bounty_id, winner, pr_number }` entries (#74). Each leg follows the `release` rules and emits `released`. Atomic: any failing leg reverts the whole batch, including earlier transfers and fee accrual. Empty or oversized lists return `InvalidBatch`. |
+| `disable_relayer(maintainer, id)` | maintainer | One-way (#73): once `relayer_allowed` is turned off for a bounty there is no `enable_relayer` to turn it back on. `Unauthorized` if caller is not the maintainer; `RelayerAlreadyDisabled` if already off. A later relayer `release`/`release_split` on this bounty then fails with `RelayerNotAllowed`. Emits `relayer_disabled`. |
+| `cancel_bounty(maintainer, arbiter, id) -> RefundSettlement` | maintainer and arbiter, both required (#71) | Open only (`InvalidStatus`); only strictly before `deadline` (`CancelWindowClosed`); `Unauthorized` if either address does not match the bounty's maintainer or the configured arbiter. Full refund to the maintainer, no fee; clears the active `(repo_id, issue)` lock exactly like `refund`. A maintainer transfer that fails is deferred to `claim_maintainer`. Emits `cancelled`. |
 | `refund(maintainer, id)` | maintainer | only at/after `deadline + grace` (`DeadlineNotReached`); uses the `grace_secs` snapshotted into the bounty at funding time, so a later `set_grace` call cannot extend the refund window on existing bounties; full amount, no fee; works while paused |
 | `refundable_at(id) -> u64` | none | returns unix timestamp at which bounty becomes refundable (`deadline + grace_secs`) |
 | `open_dispute(caller, id)` | maintainer or arbiter | Open only; freezes release and refund. One dispute per bounty (`DisputeAlreadyUsed`). |
@@ -169,7 +189,10 @@ must authorise the exact handoff.
 | `set_guardian(admin, guardian)` | admin | sets or clears the optional fast-pause guardian (#266); the guardian can call `pause` only. Emits `guardian_set`. |
 | `pause`, `unpause` | admin | blocks `fund_bounty` only |
 | `set_dispute_timeout(admin, secs)`, `get_dispute_timeout()` | admin / none | configure and inspect dispute expiry timeout window |
-| `set_relayer_limit(admin, token, window_secs, cap)` | admin | configure per-token rolling rate limits on relayer releases |
+| `set_relayer_limit(admin, token, window_secs, cap)` | admin | configure per-token fixed-window rate limits on relayer releases |
+| `add_relayer(admin, relayer)` | admin | authorize one more relayer (#69). Any listed relayer may call `release`, `release_split` and `release_many` on opted-in bounties; all of them share the per-token relayer limit. The set holds at most `MAX_RELAYERS` (5) addresses, `Config.relayer` included. Returns `RelayerAlreadyListed` or `TooManyRelayers`. Emits `config` with field `relay_add`. |
+| `remove_relayer(admin, relayer)` | admin | revoke a relayer (#69); removing `Config.relayer` promotes the oldest added relayer in its place. Returns `RelayerNotListed`, or `LastRelayer` for the only relayer. Emits `config` with field `relay_rm`. |
+| `relayers()` | none | read only: every authorized relayer, `Config.relayer` first, or `NotInitialized`. |
 | `remove_relayer_limit(admin, token)` | admin | delete a token's relayer limit and its usage window; returns `RelayerLimitNotSet` if the token has no limit. Emits `config` with field `rlimit`. |
 | `get_relayer_limit(token) -> Option<RelayerLimit>` | none | read-only, non-bumping configured per-token window and cap |
 | `relayer_remaining(token) -> Option<RelayerQuota>` | none | read-only, non-bumping current usage, remaining cap, and reset timestamp; expired windows report zero usage (#277) |
@@ -180,11 +203,11 @@ must authorise the exact handoff.
 | `get_bounties(start, limit)` | none | returns a page of up to 256 bounty records; open and disputed entries have their TTL refreshed |
 | `quote_release(bounty_id)`, `quote_release_split(bounty_id, winners)`, `quote_resolve(bounty_id, winner_bps)`, `quote_fee(amount, fee_bps)` | none | preview fees and payouts using checked arithmetic; split quote applies the same validation, fee, and first-winner dust rule as `release_split`; no transfers |
 | `withdraw_fees(caller, token)` | admin or treasury | transfers accrued fees to the treasury and returns the amount withdrawn; emits `fees_withdrawn`. Returns `NoFeesToWithdraw` when no fees have accrued (#259). |
-| `bump(bounty_ids)` | anyone | permissionless TTL extension. For nonterminal bounties it extends the bounty terms and state, `ActiveByIssue`, `Totals`, `TopUps`, and `Dispute` when the bounty is `Disputed`. For any bounty it extends an unclaimed `Claim` and the token's `ClaimableTotal`. At most 50 IDs. |
+| `bump(bounty_ids)` | anyone | permissionless TTL extension. For nonterminal bounties it extends the bounty terms and state, `ActiveByIssue`, `Totals`, `TopUps`, and `Dispute` when the bounty is `Disputed`. For any bounty it extends an unclaimed `Claim` and the token's `ClaimableTotal`. At most 50 IDs (`BatchTooLarge` above that). |
 | `upgrade(admin, wasm_hash)` | admin | immediate, untimelocked Wasm upgrade; prefer the timelocked proposal flow for operational safety |
 
 ## Errors
-AlreadyInitialized=1 NotInitialized=2 Unauthorized=3 Paused=4 TokenNotAllowed=5 AmountTooSmall=6 AmountTooLarge=7 InvalidDeadline=8 IssueAlreadyFunded=9 BountyNotFound=10 InvalidStatus=11 DeadlineNotReached=12 SelfPayout=13 InvalidSplit=14 InvalidFee=15 Overflow=16 RelayerNotAllowed=17 TopUpLimitReached=18 DisputeNotExpired=19 DisputeAlreadyUsed=20 NothingToClaim=21 AlreadyClaimed=22 ConflictOfInterest=23 RelayerLimitExceeded=24 InvalidWinners=25 UpgradeNotReady=26 NoPendingUpgrade=27 UpgradeDelayCannotDecrease=28 InvalidKey=29 ContractAddressRejected=30 InvalidLimits=31 UpgradeExpired=32 UpgradeAlreadyPending=33 RefundWindowOpen=34 RelayerLimitNotSet=35 NoFeesToWithdraw=36
+AlreadyInitialized=1 NotInitialized=2 Unauthorized=3 Paused=4 TokenNotAllowed=5 AmountTooSmall=6 AmountTooLarge=7 InvalidDeadline=8 IssueAlreadyFunded=9 BountyNotFound=10 InvalidStatus=11 DeadlineNotReached=12 SelfPayout=13 InvalidSplit=14 InvalidFee=15 Overflow=16 RelayerNotAllowed=17 TopUpLimitReached=18 DisputeNotExpired=19 DisputeAlreadyUsed=20 NothingToClaim=21 AlreadyClaimed=22 ConflictOfInterest=23 RelayerLimitExceeded=24 InvalidWinners=25 UpgradeNotReady=26 NoPendingUpgrade=27 UpgradeDelayCannotDecrease=28 InvalidKey=29 ContractAddressRejected=30 InvalidLimits=31 UpgradeExpired=32 UpgradeAlreadyPending=33 RefundWindowOpen=34 RelayerLimitNotSet=35 NoFeesToWithdraw=36 InvalidTimeout=37 BatchTooLarge=38 CancelWindowClosed=39 RelayerAlreadyDisabled=40 InvalidBatch=41 RelayerAlreadyListed=42 TooManyRelayers=43 RelayerNotListed=44 LastRelayer=45
 
 ### Error codes & client recovery actions
 
@@ -192,43 +215,52 @@ AlreadyInitialized=1 NotInitialized=2 Unauthorized=3 Paused=4 TokenNotAllowed=5 
 |---|---|---|---|---|
 | 1 | `AlreadyInitialized` | Contract configuration has already been initialized. | `init` | Hide or disable the initialization form; display a notice that the contract is already configured. |
 | 2 | `NotInitialized` | Contract has not yet been initialized. | All stateful entry points (`fund_bounty`, `release`, `refund`, admin functions, etc.) | Display a blocking alert stating contract setup is required before operations can proceed. |
-| 3 | `Unauthorized` | Caller lacks the required role authorization or signature verification failed. | `release`, `release_split`, `refund`, `open_dispute`, `resolve`, `resolve_with_evidence`, `extend_deadline`, `top_up`, `claim`, and admin functions | Prompt user to switch their connected wallet to the authorized role account (admin, maintainer, arbiter, or winner). |
+| 3 | `Unauthorized` | Caller lacks the required role authorization or signature verification failed. | `release`, `release_split`, `release_many`, `refund`, `open_dispute`, `resolve`, `resolve_with_evidence`, `extend_deadline`, `top_up`, `claim`, `disable_relayer`, `cancel_bounty`, and admin functions | Prompt user to switch their connected wallet to the authorized role account (admin, maintainer, arbiter, or winner). |
 | 4 | `Paused` | Contract funding and top-up operations are temporarily paused by the admin. | `fund_bounty`, `top_up` | Disable deposit and top-up buttons with a "Contract Paused" banner; inform users that refunds and dispute resolutions remain active. |
 | 5 | `TokenNotAllowed` | The specified token contract address is not present in the allowlist. | `fund_bounty`, `top_up`, `remove_token` | Prompt user to select an accepted asset from the supported token dropdown (e.g. XLM or USDC). |
 | 6 | `AmountTooSmall` | The amount provided is below the token's configured minimum deposit limit (or `<= 0`). | `fund_bounty`, `top_up`, `quote_fee`, `withdraw_fees` | Show inline validation error prompting user to enter an amount meeting or exceeding the minimum requirement. |
 | 7 | `AmountTooLarge` | The bounty amount or cumulative total exceeds the token's maximum deposit limit. | `fund_bounty`, `top_up`, `bump` | Show inline validation error prompting user to lower the amount beneath the token's maximum deposit cap. |
-| 8 | `InvalidDeadline` | Deadline timestamp is outside allowed min/max duration window, earlier than current deadline, or invalid duration configuration. | `init`, `fund_bounty`, `extend_deadline`, `set_durations`, `set_dispute_timeout`, `set_relayer_limit` | Highlight date picker with valid bounds (between `min_duration` and `max_duration` from current time; future-only for extensions). |
+| 8 | `InvalidDeadline` | Deadline timestamp is outside allowed min/max duration window, earlier than current deadline, or invalid duration configuration (including a zero minimum duration). | `init`, `fund_bounty`, `extend_deadline`, `set_durations` | Highlight date picker with valid bounds (between `min_duration` and `max_duration` from current time; future-only for extensions). |
 | 9 | `IssueAlreadyFunded` | An active (`Open`) bounty already exists for the specified GitHub repository and issue. | `fund_bounty` | Display "Issue Already Funded" banner with a direct link to the existing bounty, or suggest topping up instead. |
-| 10 | `BountyNotFound` | No bounty record was found matching the supplied bounty ID. | `release`, `release_split`, `refund`, `refundable_at`, `open_dispute`, `resolve`, `resolve_with_evidence`, `extend_deadline`, `top_up`, `expire_dispute`, `claim`, `claim_maintainer`, `get_bounty`, `get_bounty_status`, `quote_release`, `quote_release_split`, `quote_resolve` | Display a 404 "Bounty Not Found" state; prompt user to check the bounty ID or return to the bounty index. |
-| 11 | `InvalidStatus` | Bounty is not in the required status for the requested operation. | `release`, `release_split`, `refund`, `open_dispute`, `resolve`, `resolve_with_evidence`, `extend_deadline`, `top_up`, `expire_dispute`, `quote_release_split` | Refresh on-chain bounty status; disable incompatible action buttons and show a badge explaining the current state. |
+| 10 | `BountyNotFound` | No bounty record was found matching the supplied bounty ID. | `release`, `release_split`, `release_many`, `refund`, `refundable_at`, `open_dispute`, `resolve`, `resolve_with_evidence`, `extend_deadline`, `top_up`, `expire_dispute`, `claim`, `claim_maintainer`, `get_bounty`, `get_bounty_status`, `quote_release`, `quote_release_split`, `quote_resolve`, `disable_relayer`, `cancel_bounty` | Display a 404 "Bounty Not Found" state; prompt user to check the bounty ID or return to the bounty index. |
+| 11 | `InvalidStatus` | Bounty is not in the required status for the requested operation. | `release`, `release_split`, `release_many`, `refund`, `open_dispute`, `resolve`, `resolve_with_evidence`, `extend_deadline`, `top_up`, `expire_dispute`, `quote_release_split`, `cancel_bounty` | Refresh on-chain bounty status; disable incompatible action buttons and show a badge explaining the current state. |
 | 12 | `DeadlineNotReached` | Attempted refund before the bounty deadline plus snapshotted grace period has elapsed. | `refund` | Display a countdown timer showing remaining time until the bounty becomes refundable (`refundable_at`). |
-| 13 | `SelfPayout` | The recipient (winner) address matches the maintainer or the contract address. | `release`, `release_split`, `resolve`, `resolve_with_evidence`, `quote_release_split` | Show validation error blocking submission; inform caller that maintainer or contract cannot be designated as winner. |
+| 13 | `SelfPayout` | The recipient (winner) address matches the maintainer or the contract address. | `release`, `release_split`, `release_many`, `resolve`, `resolve_with_evidence`, `quote_release_split` | Show validation error blocking submission; inform caller that maintainer or contract cannot be designated as winner. |
 | 14 | `InvalidSplit` | Winner share percentages do not sum to exactly 10,000 bps (100%), `winner_bps > 10_000`, or winner address is missing when percentage is positive. | `release_split`, `resolve`, `resolve_with_evidence`, `quote_release_split`, `quote_resolve` | Recalculate and validate split percentages in the form, ensuring total equals 100% and winner address is supplied. |
-| 15 | `InvalidFee` | Configured fee basis points exceed the maximum allowable ceiling (1,000 bps = 10%). | `init`, `set_fee`, `set_token`, `quote_fee` | Constrain the fee percentage input between 0% and 10% (0–1,000 bps) and alert admin if out of range. |
+| 15 | `InvalidFee` | Configured fee basis points exceed the maximum allowable ceiling (1,000 bps = 10%), or a `set_fee` call moves the fee by more than `MAX_FEE_STEP_BPS` (100 bps). | `init`, `set_fee`, `set_token`, `quote_fee` | Constrain the fee percentage input between 0% and 10% (0–1,000 bps); move the fee in steps of at most 100 bps per call and alert admin if out of range. |
 | 16 | `Overflow` | Mathematical overflow occurred during fee calculation, basis points split, timestamp arithmetic, or balance accounting. | `get_dispute`; internal math across funding, releases, splits, refunds, and timelocks | Report an unexpected arithmetic overflow error; advise reviewing input numbers or contacting technical support. |
-| 17 | `RelayerNotAllowed` | Automated relayer release attempted on a bounty where maintainer opted out (`relayer_allowed == false`). | `release`, `release_split` | Inform contributor/relayer that automated release is disabled for this bounty; prompt maintainer to sign the release directly. |
+| 17 | `RelayerNotAllowed` | Automated relayer release attempted on a bounty where maintainer opted out (`relayer_allowed == false`). | `release`, `release_split`, `release_many` | Inform contributor/relayer that automated release is disabled for this bounty; prompt maintainer to sign the release directly. |
 | 18 | `TopUpLimitReached` | Bounty has already reached the maximum limit of 10 top-up deposits. | `top_up` | Disable top-up button; explain that at most 10 top-ups are permitted per bounty to conserve on-chain storage. |
 | 19 | `DisputeNotExpired` | Attempted to expire a dispute before the configured dispute timeout window has elapsed. | `expire_dispute` | Display a countdown timer showing when the dispute reaches its expiration timestamp. |
 | 20 | `DisputeAlreadyUsed` | A dispute was already opened previously for this bounty. | `open_dispute` | Inform caller that each bounty may only enter dispute once during its lifecycle to prevent griefing loops. |
 | 21 | `NothingToClaim` | No deferred claim record exists for this bounty ID. | `claim`, `claim_maintainer` | Display notice that no deferred payout exists; prompt user to inspect transaction history for direct payout. |
 | 22 | `AlreadyClaimed` | The deferred payout has already been claimed by the winner. | `claim`, `claim_maintainer` | Show "Already Claimed" status badge with link to the claiming transaction. |
-| 23 | `ConflictOfInterest` | Arbiter named itself or the platform treasury address as resolution winner. | `resolve`, `resolve_with_evidence` | Block recipient selection in dispute resolution form; remind arbiter that self or treasury awards are forbidden. |
-| 24 | `RelayerLimitExceeded` | Relayer release volume has exceeded the configured rolling rate-limit quota for the token. | `release`, `release_split` | Display relayer rate limit warning; advise waiting for rolling window to reset or ask maintainer to release manually. |
+| 23 | `ConflictOfInterest` | Arbiter or platform treasury named as a winner, in dispute resolution (`resolve`, `resolve_with_evidence`) or in a release (`release`, `release_split`, `release_many`). | `resolve`, `resolve_with_evidence`, `release`, `release_split`, `release_many` | Block recipient selection in dispute resolution form; remind arbiter that self or treasury awards are forbidden. |
+| 24 | `RelayerLimitExceeded` | Relayer release volume has exceeded the configured fixed-window rate-limit quota for the token. | `release`, `release_split`, `release_many` | Display relayer rate limit warning; advise waiting for the fixed window to reset or ask maintainer to release manually. |
 | 25 | `InvalidWinners` | Winners list for split release is empty, exceeds 5 recipients, or contains duplicate addresses. | `release_split`, `quote_release_split` | Validate split list UI; prompt user to provide between 1 and 5 unique recipient addresses. |
 | 26 | `UpgradeNotReady` | Attempted to execute an upgrade before the mandatory timelock delay has elapsed. | `execute_upgrade` | Display a timelock countdown showing when the pending contract upgrade becomes executable. |
 | 27 | `NoPendingUpgrade` | Attempted to execute or cancel an upgrade when no upgrade proposal exists. | `execute_upgrade`, `cancel_upgrade` | Inform admin that there is no active upgrade proposal in the queue. |
 | 28 | `UpgradeDelayCannotDecrease` | Proposed upgrade delay is shorter than the currently established delay. | `set_upgrade_delay` | Validate input to enforce that timelock delay can only increase or remain the same, never decrease. |
 | 29 | `InvalidKey` | Deprecated: never returned by the contract. The number stays reserved for ABI stability. | None (deprecated) | No client action needed; reserved number. |
 | 30 | `ContractAddressRejected` | Deprecated: never returned by the contract. The number stays reserved for ABI stability. | None (deprecated) | No client action needed; reserved number. |
-| 31 | `InvalidLimits` | Configured token limits are invalid (`min <= 0` or `max < min`). | `set_token` | Validate token configuration form; ensure minimum deposit is positive and maximum deposit is greater than or equal to minimum. |
+| 31 | `InvalidLimits` | Configured token limits are invalid (`min <= 0` or `max < min`), or a relayer limit has a zero window or a non-positive cap. | `set_token`, `set_relayer_limit` | Validate token configuration form; ensure minimum deposit is positive and maximum deposit is greater than or equal to minimum. |
 | 32 | `UpgradeExpired` | The pending upgrade's execution window after `eta` has closed; it can no longer be executed. | `execute_upgrade` | Inform admin that the proposal expired unexecuted; cancel it and propose the upgrade again to restart the timelock. |
 | 33 | `UpgradeAlreadyPending` | A pending upgrade proposal already exists, so a new proposal is rejected. The existing proposal and its ETA are unchanged. | `propose_upgrade` | Show the pending upgrade and its ETA; ask the admin to execute or cancel it before proposing a replacement. |
 | 34 | `RefundWindowOpen` | The refund window has opened (`deadline + grace_secs` has passed), so the bounty can no longer be topped up. | `top_up` | Disable the top-up action and show that the bounty is refundable; funds can only be recovered through `refund`. |
 | 35 | `RelayerLimitNotSet` | The token has no relayer limit, so there is nothing to remove. | `remove_relayer_limit` | Show that no relayer cap is active for this token; no change is needed. |
 | 36 | `NoFeesToWithdraw` | No fees have accrued for the token, so there is nothing to withdraw. | `withdraw_fees` | Show that no fees are available yet; retry after a release or refund accrues fees. |
+| 37 | `InvalidTimeout` | The dispute timeout is zero. | `set_dispute_timeout` | Reject a zero timeout in the admin form; ask for a positive duration in seconds. |
+| 38 | `BatchTooLarge` | A `bump` call passed more bounty ids than the per-call limit of 50. | `bump` | Split the id list into batches of at most 50 and submit each batch in a separate call. |
+| 39 | `CancelWindowClosed` | `cancel_bounty` was called at or after the bounty's deadline. | `cancel_bounty` | Hide the cancel action once the deadline has passed; point to `refund` (after the grace period) or dispute resolution instead. |
+| 40 | `RelayerAlreadyDisabled` | `disable_relayer` was called on a bounty that already has `relayer_allowed == false`. | `disable_relayer` | Disable the action; relayer release is already off for this bounty. |
+| 41 | `InvalidBatch` | `release_many` was called with an empty list or more entries than `MAX_RELEASE_BATCH` (20). | `release_many` | Pass between 1 and 20 releases per call and submit the remaining bounties in another batch. |
+| 42 | `RelayerAlreadyListed` | `add_relayer` was called with an address that is already an authorized relayer. | `add_relayer` | Show the current list from `relayers`; the address can already release. |
+| 43 | `TooManyRelayers` | `add_relayer` would grow the relayer set beyond `MAX_RELAYERS` (5). | `add_relayer` | Remove a retired relayer with `remove_relayer` first, then add the new one. |
+| 44 | `RelayerNotListed` | `remove_relayer` was called with an address that is not an authorized relayer. | `remove_relayer` | Refresh the list from `relayers` and pick an address that is on it. |
+| 45 | `LastRelayer` | `remove_relayer` was asked to remove the only relayer; the contract always keeps at least one. | `remove_relayer` | Add the replacement with `add_relayer` first, or use `set_relayer` to swap it in place. |
 
 ## Events
-Topics `("bounty", <name>, id)`: `funded`, `released` (`deferred`), `released_split`, `refunded`, `disputed`, `resolved` (`winner_deferred`), `evidence` (`evidence_hash`), `deadline_extended`, `topped_up`, `dispute_expired`, `claimed`, `config`, `token_set`, `token_removed`, `paused`, `unpaused`, `guardian_set`, `maintainer_deferred`, `upgrade_proposed`, `upgrade_cancelled`, `upgraded`, `initialized`, `fees_withdrawn`. Data carries every field the indexer needs. See [docs/EVENTS.md](EVENTS.md) for full topic layouts, field types, and example JSON payloads for each event.
+Topics `("bounty", <name>, id)`: `funded`, `released` (`deferred`, `pr_number`), `released_split`, `refunded`, `disputed`, `resolved` (`winner_deferred`), `evidence` (`evidence_hash`), `deadline_extended`, `topped_up`, `dispute_expired`, `claimed`, `config`, `token_set`, `token_removed`, `paused`, `unpaused`, `guardian_set`, `maintainer_deferred`, `upgrade_proposed`, `upgrade_cancelled`, `upgraded`, `initialized`, `fees_withdrawn`, `relayer_disabled`, `cancelled`. Data carries every field the indexer needs. See [docs/EVENTS.md](EVENTS.md) for full topic layouts, field types, and example JSON payloads for each event.
 
 ## Fee math
 `fee = floor(amount*bps/10000)` (dust goes to the receiver); `portion = floor(amount*winner_bps/10000)` (dust stays with the maintainer). Checked arithmetic, `Overflow` on failure.
@@ -304,9 +336,9 @@ Ledgers close about every 5 s (17,280 per day). `storage.rs` sets `TTL_THRESHOLD
 | `DataKey` | Storage | Bumped by | Consequence if it expires |
 |---|---|---|---|
 | `Config` | instance | `get_config`/`set_config` on config reads and writes; `bump_instance` | Instance data unavailable; calls return `NotInitialized` until restored. |
-| `Roles`, `Policy`, `Paused` | instance | Reserved legacy keys; never written by this version | None (unused). |
+| `Roles`, `Policy`, `Paused` | instance | Reserved legacy keys; never written by this version. Kept solely to preserve the positional encoding of later `DataKey` variants (#310). | None (unused). |
 | `NextId` | instance | Written by `next_id` during `fund_bounty`; instance refresh and `bump` | Bounty ID counter lost/reset; instance keys expire together. |
-| `Bounty(id)` | persistent | Legacy single-record layout; superseded by `BountyTerms` + `BountyState` and never written by this version | None (unused). |
+| `Bounty(id)` | persistent | Legacy single-record layout; reads fall back to it until the first write rewrites `BountyTerms` + `BountyState` and deletes this key; `bump` extends it while unmigrated | Before migration, a lost legacy entry makes the bounty unreadable and strands funds; after migration, none (unused). |
 | `BountyTerms(id)`, `BountyState(id)` | persistent | Writes via `set_bounty`/`set_bounty_state`; `get_bounty` and lifecycle calls; `bump` (nonterminal) to max TTL; `get_bounties` for nonterminal entries | Bounty reads return `BountyNotFound`; funds stay in the contract until restored. |
 | `ActiveByIssue(repo_id, issue)` | persistent | `set_active` at funding; `active_bounty`; `bump` (nonterminal) to max TTL; removed by `clear_active` when terminal | Issue lock lost: the same `(repo_id, issue)` can be funded again and `active_bounty` returns `None`. |
 | `Token(token)` | persistent (legacy instance fallback) | `set_token`; `get_token` when present | Token treated as not allowlisted (`TokenNotAllowed`); `remove_token` also fails with `TokenNotAllowed`. |
@@ -319,6 +351,7 @@ Ledgers close about every 5 s (17,280 per day). `storage.rs` sets `TTL_THRESHOLD
 | `ClaimableTotal(token)` | persistent | `set_claimable_total` in `defer`/`undefer`; `get_claimable_total` on deferrals and claims; `bump` when an unclaimed single `Claim(id)` exists | Deferred credit sum resets to 0; `token_balance` expected balance and `claimable_total` become wrong while the per-claim records may still exist. |
 | `RelayerLimit(token)` | instance (legacy persistent fallback) | `set_relayer_limit`; `get_relayer_limit` refreshes a legacy persistent entry; removed by `remove_relayer_limit` | Relayer cap disappears and relayer releases become uncapped until the limit is set again. |
 | `RelayerUsage(token)` | persistent | `set_relayer_usage` and `get_relayer_usage` during relayer releases; removed with the limit | Usage resets, starting a fresh rolling window sooner. |
+| `Relayers` | instance | `add_relayer`/`remove_relayer`/`set_relayer` write it; every relayer release reads it (#69); removed when empty | Added relayers lose release power; `Config.relayer` keeps working. |
 | `UpgradeDelay` | instance | `set_upgrade_delay`; instance refresh | Falls back to the derived `max_duration + grace` window if absent. |
 | `PendingUpgrade` | instance | `set_pending_upgrade`; removed by `clear_pending_upgrade` | Pending proposal is lost; `execute_upgrade`/`cancel_upgrade` return `NoPendingUpgrade` and the upgrade must be re-proposed. |
 
@@ -331,7 +364,7 @@ Non-bumping views: `get_bounty_status`, `get_bounty_by_issue`, `get_totals`, `ge
 
 ## Trust model
 - **Admin** can change config and propose code upgrades, but execution waits at least the longest refund window. The timelock creates an exit window; it does not make a malicious upgrade safe. Must be a multisig before mainnet.
-- **Relayer** can release only bounties whose maintainer opted in, and only to a non-maintainer address. An optional rolling per-token cap bounds aggregate exposure; `RelayerLimitExceeded` means retry after the window or ask the maintainer to release.
+- **Relayer** can release only bounties whose maintainer opted in, and only to a non-maintainer address. An optional fixed-window per-token cap bounds aggregate exposure; `RelayerLimitExceeded` means retry after the window or ask the maintainer to release.
 - **Arbiter** can open a dispute on any Open bounty and split it between a winner and the maintainer.
 - **Maintainer** can open a dispute on their own bounty, but only once per bounty. An unresolved dispute expires to `Open` after `dispute_timeout`, so a missing arbiter cannot freeze funds. The timeout expiry does not decide who is right: it returns the bounty to the normal rules (refund after `deadline + grace`).
 - **Maintainer** can extend the deadline (never shorten it) and top up the amount while the bounty is open, up to the per-token `max_amount` and 10 top-ups.

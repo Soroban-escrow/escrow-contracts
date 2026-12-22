@@ -151,6 +151,7 @@ Emitted when `release` is called to distribute funds to a single PR author.
 | `fee` | `i128` | Platform fee sent to the treasury (`floor(amount * fee_bps / 10000)`) |
 | `caller` | `Address` | Address that executed the call (maintainer or relayer) |
 | `deferred` | `bool` | `true` if token transfer to winner failed (e.g. no trustline) and funds were queued for `claim`; `false` if immediate transfer succeeded |
+| `pr_number` | `u64` | GitHub pull request number that triggered this payout (#70); recorded as given, not validated against GitHub |
 
 **Example payload:**
 ```json
@@ -161,7 +162,8 @@ Emitted when `release` is called to distribute funds to a single PR author.
     "net": "970000000",
     "fee": "30000000",
     "caller": "GREL...RELAYER",
-    "deferred": false
+    "deferred": false,
+    "pr_number": 128
   }
 }
 ```
@@ -481,11 +483,11 @@ Emitted once when the contract is deployed and initialized via `init`.
 
 Emitted when an admin updates any global contract configuration setting.
 
-- **Fires when:** Admin invokes `set_fee`, `set_relayer`, `set_arbiter`, `set_treasury`, `set_grace`, `set_durations`, `set_admin`, `set_dispute_timeout`, or `set_upgrade_delay`.
+- **Fires when:** Admin invokes `set_fee`, `set_relayer`, `set_arbiter`, `set_treasury`, `set_grace`, `set_durations`, `set_admin`, `set_dispute_timeout`, `set_upgrade_delay`, `add_relayer` or `remove_relayer`.
 - **Topics:**
   - `topics[0]`: `Symbol("bounty")`
   - `topics[1]`: `Symbol("config")`
-  - `topics[2]`: `field: Symbol` (Field name: `fee_bps`, `relayer`, `arbiter`, `treasury`, `grace_secs`, `durations`, `admin`, `dispute_timeout`, `upgrade_delay`)
+  - `topics[2]`: `field: Symbol` (Field name: `fee_bps`, `relayer`, `arbiter`, `treasury`, `grace_secs`, `durations`, `admin`, `dispute_timeout`, `upgrade_delay`, `relay_add`, `relay_rm`). `relay_add` carries the added relayer as `new_value` and `relay_rm` the removed one as `old_value` (#69).
 - **Data fields (`ConfigChanged`):** Empty tuple `()`.
 
 **Example payload:**
@@ -677,127 +679,50 @@ Emitted when a contract upgrade is finalized on-chain via `execute_upgrade`.
 }
 ```
 
+---
+
+### 21. `relayer_disabled`
+
+Emitted when the maintainer calls `disable_relayer` to revoke relayer-initiated release on a bounty (#73).
+
+- **Fires when:** The maintainer turns off `relayer_allowed` for one of their own bounties. One-way: there is no event or call that turns it back on.
+- **Topics:**
+  - `topics[0]`: `Symbol("bounty")`
+  - `topics[1]`: `Symbol("relayer_disabled")`
+  - `topics[2]`: `id: u64`
+- **Data fields (`RelayerDisabled`):** none beyond the topic `id`.
+
+**Example payload:**
+```json
+{
+  "topics": ["bounty", "relayer_disabled", 42],
+  "data": {}
+}
+```
 
 ---
 
-## Decoded Example Payloads (`stellar events` / RPC)
+### 22. `cancelled`
 
-When querying events with `stellar events --output json` or decoding Soroban RPC `getEvents` XDR (`topic` and `value`), `#[topic]` fields appear in `topics` in declaration order (after the namespace `"bounty"` and action symbol), while remaining struct fields appear in `value`.
+Emitted when `cancel_bounty` co-signed by the maintainer and the arbiter cancels an `Open` bounty before its deadline (#71).
 
-### Filtering by Topic with `stellar events`
+- **Fires when:** Both the maintainer and the configured arbiter authorize `cancel_bounty` on a bounty whose deadline has not yet passed.
+- **Topics:**
+  - `topics[0]`: `Symbol("bounty")`
+  - `topics[1]`: `Symbol("cancelled")`
+  - `topics[2]`: `id: u64`
+- **Data fields (`Cancelled`):**
 
-```bash
-# All events for the contract from a starting ledger
-stellar events --id <CONTRACT_ID> --start-ledger <LEDGER> --output json
+| Field | Type | Description |
+|---|---|---|
+| `amount` | `i128` | Full bounty amount refunded to the maintainer; no fee is deducted |
 
-# Filter by namespace + action topic (topics[0] = "bounty", topics[1] = "funded")
-stellar events --id <CONTRACT_ID> --start-ledger <LEDGER> --topic bounty,funded --output json
-
-# Filter all lifecycle events for bounty id 42 (topics[2] = u64(42))
-stellar events --id <CONTRACT_ID> --start-ledger <LEDGER> --topic bounty,*,42 --output json
-```
-
-### Example Decoded Event JSON
-
+**Example payload:**
 ```json
-[
-  {
-    "event": "funded",
-    "topics": ["bounty", "funded", 42],
-    "value": {
-      "maintainer": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
-      "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-      "amount": "1000000000",
-      "deadline": 1786806000
-    }
-  },
-  {
-    "event": "released",
-    "topics": ["bounty", "released", 42],
-    "value": {
-      "winner": "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB2B",
-      "payout": "950000000",
-      "fee": "50000000",
-      "deferred": false
-    }
-  },
-  {
-    "event": "released_split",
-    "topics": ["bounty", "released_split", 42],
-    "value": {
-      "winners": ["GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB2B"],
-      "payouts": ["950000000"],
-      "fee": "50000000"
-    }
-  },
-  {
-    "event": "refunded",
-    "topics": ["bounty", "refunded", 42],
-    "value": {
-      "maintainer": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
-      "amount": "1000000000"
-    }
-  },
-  {
-    "event": "disputed",
-    "topics": ["bounty", "disputed", 42],
-    "value": {
-      "opener": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
-    }
-  },
-  {
-    "event": "resolved",
-    "topics": ["bounty", "resolved", 42],
-    "value": {
-      "arbiter": "GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC3C",
-      "winner_bps": 7000
-    }
-  },
-  {
-    "event": "evidence",
-    "topics": ["bounty", "evidence", 42],
-    "value": {
-      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    }
-  },
-  {
-    "event": "claimed",
-    "topics": ["bounty", "claimed", 42],
-    "value": {
-      "winner": "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB2B",
-      "amount": "950000000"
-    }
-  },
-  {
-    "event": "topped_up",
-    "topics": ["bounty", "topped_up", 42],
-    "value": {
-      "maintainer": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
-      "added": "250000000"
-    }
-  },
-  {
-    "event": "deadline_extended",
-    "topics": ["bounty", "deadline_extended", 42],
-    "value": {
-      "new_deadline": 1789484400
-    }
-  },
-  {
-    "event": "dispute_expired",
-    "topics": ["bounty", "dispute_expired", 42],
-    "value": {
-      "maintainer": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
-      "amount": "1000000000"
-    }
+{
+  "topics": ["bounty", "cancelled", 42],
+  "data": {
+    "amount": "1000000000"
   }
-]
-```
-
-### Regenerating Examples
-
-Run the testnet smoke script (`./scripts/smoke-testnet.sh`) or a local Soroban sandbox test, then inspect the emitted events with:
-
-```bash
-stellar events --id <CONTRACT_ID> --start-ledger <START_LEDGER> --output json
+}
 ```

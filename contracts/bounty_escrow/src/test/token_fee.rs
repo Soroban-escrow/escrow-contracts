@@ -50,11 +50,11 @@ fn token_fee_override_and_fallback() {
     assert_eq!(b2.fee_bps, FEE_BPS);
 
     // Release both bounties to verify fee deducted matches the respective snapshots
-    let release1 = c.client.release(&c.maintainer, &id1, &c.winner);
+    let release1 = c.client.release(&c.maintainer, &id1, &c.winner, &0u64);
     let expected_fee1 = fees::fee(100 * UNIT, 50).unwrap();
     assert_eq!(release1.fee, expected_fee1);
 
-    let release2 = c.client.release(&c.maintainer, &id2, &c.winner);
+    let release2 = c.client.release(&c.maintainer, &id2, &c.winner, &0u64);
     let expected_fee2 = fees::fee(100 * UNIT, FEE_BPS).unwrap();
     assert_eq!(release2.fee, expected_fee2);
 }
