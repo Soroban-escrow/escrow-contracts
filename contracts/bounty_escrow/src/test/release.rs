@@ -1095,6 +1095,27 @@ fn release_many_rejects_empty_batch() {
 }
 
 #[test]
+fn one_winner_release_split_matches_release() {
+    let single = Ctx::new();
+    let id = single.fund(1);
+    single.client.release(&single.maintainer, &id, &single.winner, &0u64);
+    let single_paid = single.bal(&single.token, &single.winner);
+    let single_fees = single.contract_bal(&single.token);
+
+    let split_ctx = Ctx::new();
+    let split_id = split_ctx.fund(1);
+    split_ctx.client.release_split(
+        &split_ctx.maintainer,
+        &split_id,
+        &split(&split_ctx, &[(split_ctx.winner.clone(), 10_000)]),
+    );
+
+    assert_eq!(split_ctx.bal(&split_ctx.token, &split_ctx.winner), single_paid);
+    assert_eq!(split_ctx.contract_bal(&split_ctx.token), single_fees);
+    split_ctx.assert_invariant(&split_ctx.token);
+}
+
+#[test]
 fn disable_relayer_requires_the_bounty_maintainer() {
     let c = Ctx::new();
     let id = c.fund(1);
