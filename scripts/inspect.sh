@@ -5,12 +5,20 @@
 # simulated with --send=no, so nothing is signed or submitted.
 #
 #   bash scripts/inspect.sh testnet [token-contract-id]
+#   bash scripts/inspect.sh --pending testnet [token-contract-id]
 #
+# `--pending` prints all pending claims, disputes and upgrades (#350).
 # The token defaults to the native XLM asset. Requires the stellar CLI and jq.
 # Exits 1 on a missing record, a missing contract_id or a failing call.
 set -euo pipefail
 
-network="${1:?usage: inspect.sh <network> [token-contract-id]}"
+pending=0
+if [ "${1:-}" = "--pending" ]; then
+  pending=1
+  shift
+fi
+
+network="${1:?usage: inspect.sh [--pending] <network> [token-contract-id]}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 record="$root/deployments/$network.json"
 [ -f "$record" ] || { echo "error: no deployment record at deployments/$network.json" >&2; exit 1; }
@@ -44,3 +52,20 @@ echo
 call config get_config
 call "token limits" get_token --token "$token"
 call totals get_totals --token "$token"
+
+if [ "$pending" -eq 1 ]; then
+  echo "== pending state"
+  count="$(stellar contract invoke --id "$id" --network "$network" --send=no -- bounty_count 2>&1)"
+  for ((i = 0; i < count; i++)); do
+    status="$(stellar contract invoke --id "$id" --network "$network" --send=no -- get_bounty_status --id "$i" 2>&1)"
+    case "$status" in
+      *Claimed*|*Disputed*|*dispute*|*claim*)
+        echo "== bounty $i status"
+        echo "$status"
+        call "bounty $i claim" get_claim --bounty_id "$i"
+        call "bounty $i dispute" get_dispute --bounty_id "$i"
+        ;;
+    esac
+  done
+  call "pending upgrade" pending_upgrade
+fi
